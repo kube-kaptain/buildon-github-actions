@@ -32,7 +32,7 @@ for registries beyond GHCR unless you're pushing to multiple package locations.
 ## How secrets flow
 
 1. In `KaptainPM.yaml`, you reference secret names (e.g. `DOCKERHUB_USER`)
-2. In `build.yaml`, you pass those secrets to the reusable workflow via the `docker-registry-logins-secrets` input
+2. In `build.yaml`, you pass those secrets to the reusable workflow via the `docker-registry-logins-secrets` secret, a JSON object keyed by those names
 3. The workflow reads `KaptainPM.yaml` to know which secrets map to which registry
 
 Make sure every secret name referenced in `KaptainPM.yaml` is also passed in the

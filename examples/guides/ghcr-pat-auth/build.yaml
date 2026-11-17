@@ -20,6 +20,6 @@ jobs:
     secrets:
       docker-registry-logins-secrets: |
         {
-          "GHCR_USER": "${{ secrets.GHCR_USER }}",
-          "GHCR_PAT": "${{ secrets.GHCR_PAT }}"
+          "GHCR_USER": ${{ toJSON(secrets.GHCR_USER) }},
+          "GHCR_PAT": ${{ toJSON(secrets.GHCR_PAT) }}
         }

@@ -20,6 +20,6 @@ jobs:
     secrets:
       docker-registry-logins-secrets: |
         {
-          "HARBOR_USER": "${{ secrets.HARBOR_USER }}",
-          "HARBOR_PASS": "${{ secrets.HARBOR_PASS }}"
+          "HARBOR_USER": ${{ toJSON(secrets.HARBOR_USER) }},
+          "HARBOR_PASS": ${{ toJSON(secrets.HARBOR_PASS) }}
         }
