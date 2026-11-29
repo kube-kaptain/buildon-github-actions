@@ -603,7 +603,7 @@ setup() {
 }
 
 # =============================================================================
-# validate_token_styles tests - combined validation with exit
+# validate_token_styles tests - combined validation
 # =============================================================================
 
 @test "validate_token_styles: passes with valid styles" {
@@ -613,7 +613,7 @@ setup() {
   [ "$status" -eq 0 ]
 }
 
-@test "validate_token_styles: exits 2 for invalid name style" {
+@test "validate_token_styles: returns 2 for invalid name style" {
   TOKEN_NAME_STYLE="InvalidStyle"
   TOKEN_DELIMITER_STYLE="shell"
   run validate_token_styles
@@ -621,12 +621,23 @@ setup() {
   assert_output_contains "Unknown token name style"
 }
 
-@test "validate_token_styles: exits 3 for invalid delimiter style" {
+@test "validate_token_styles: returns 3 for invalid delimiter style" {
   TOKEN_NAME_STYLE="PascalCase"
   TOKEN_DELIMITER_STYLE="invalid-delim"
   run validate_token_styles
   [ "$status" -eq 3 ]
   assert_output_contains "Unknown substitution token style"
+}
+
+@test "validate_token_styles: returns to its caller rather than exiting" {
+  TOKEN_NAME_STYLE="InvalidStyle"
+  TOKEN_DELIMITER_STYLE="shell"
+  caller() {
+    validate_token_styles || echo "came back with $?"
+  }
+  run caller
+  [ "$status" -eq 0 ]
+  assert_output_contains "came back with 2"
 }
 
 @test "validate_token_styles: checks name style first" {

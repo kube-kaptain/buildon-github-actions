@@ -14,7 +14,7 @@
 #   format_token_reference           - Wrap name with substitution delimiters
 #   format_canonical_token           - Convenience combining both
 #   format_project_suffixed_token    - Combine project name + suffix into delimited token
-#   validate_token_styles            - Validate both styles and exit on error
+#   validate_token_styles            - Validate both styles, returning which one is wrong
 #   unresolved_token_regex           - grep-E regex matching unresolved tokens for a given style pair
 #   any_token_regex                  - grep-E regex matching token-shaped content in any supported style
 #   strip_token_delimiters           - stdin filter: one matched token per line -> bare token name
@@ -74,19 +74,20 @@ is_valid_substitution_token_style() {
   esac
 }
 
-# Validate both token styles and exit on error
+# Validate both token styles
 # Usage: validate_token_styles
 # Reads from caller's scope: TOKEN_NAME_STYLE, TOKEN_DELIMITER_STYLE
-# Exits: 2 for invalid name style, 3 for invalid delimiter style
+# Returns: 0 if both valid, 2 for invalid name style, 3 for invalid delimiter style
+# Returns rather than exits, so the caller decides what a bad style means
 validate_token_styles() {
   if ! is_valid_token_name_style "${TOKEN_NAME_STYLE:-}"; then
     log_error "Unknown token name style: ${TOKEN_NAME_STYLE:-}"
-    exit 2
+    return 2
   fi
 
   if ! is_valid_substitution_token_style "${TOKEN_DELIMITER_STYLE:-}"; then
     log_error "Unknown substitution token style: ${TOKEN_DELIMITER_STYLE:-}"
-    exit 3
+    return 3
   fi
 }
 
