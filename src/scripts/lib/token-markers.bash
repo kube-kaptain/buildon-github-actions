@@ -13,8 +13,8 @@
 #
 #   DoNotConvert*      util/convert-tokens-in-tree: skip token-scheme conversion.
 #   IgnoreUnresolved*  token-shaped text that needs no value: skipped by the
-#                      kubernetes-run-finalise gate, the Secret checksum input
-#                      (lib/resource-checksum.bash) and the secret inventory in
+#                      kubernetes-run-finalise gate and its Secret checksum
+#                      input, and the secret inventory in
 #                      kubernetes-run-consumption-report.
 #
 # Markers live in comments - usually YAML comments, but inside an embedded

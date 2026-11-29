@@ -9,10 +9,13 @@
 # (app-configmap-checksum -> app-x2y5z). A name ending '-checksum' without its
 # own lowercased kind fragment may be a legitimate name, so it only warns.
 #
-# Secret templates go first so consumers hash over final Secret names; an
-# empty secrets dir skips them (RP builds: child-owned secrets). Other kinds
-# follow in order-file sequence, each hashed over its current document so
-# earlier rewrites count, then its references are rewritten before the next.
+# Kinds are taken in order-file sequence, each hashed over its current document
+# so earlier rewrites count, then its references are rewritten before the next.
+#
+# A Secret in a *.template.yaml is left alone: its document is not final until
+# its tokens have values. A build that holds the encrypted values renames those
+# itself first (main/kubernetes-run-finalise), with the functions here. A deploy
+# runs this once they are finished documents.
 #
 # The rename is one bounded text rewrite across the tree, the resource's own
 # metadata.name included: marked names are unique and may appear anywhere
@@ -21,22 +24,16 @@
 # wtf-bbq-configmap-checksum cannot match inside omg-wtf-bbq-configmap-checksum
 # or omg.wtf-bbq-configmap-checksum. Each rewrite is verified: the old name is
 # gone, exactly one resource of the kind carries the new name, and every other
-# marked name occurs as often as before. Any failure fails the build.
+# marked name occurs as often as before. Any failure fails the caller.
 #
-# Usage: checksum_tree <tree> <secrets-dir-or-empty> <order-file>
+# Usage: checksum_tree <tree> <order-file>
 #
-# Configuration env vars (read here, set by the entrypoint):
+# Configuration env vars (read here, set by the caller):
 #   RESOURCE_CHECKSUM_LENGTH    Suffix length in Base32 chars. Default 5.
 #                               Warns <4 or >12. Hard-fails >52
 #                               (SHA-256 has 256 bits = 52 Base32 chars).
-#   RESOURCE_CHECKSUM_AUDIT_DIR Secret input blobs, kept for inspection
-#                               (default <output>/run-finalise/secret-checksum-inputs).
-#   TOKEN_DELIMITER_STYLE / TOKEN_NAME_STYLE  How secret-template tokens are
-#                               matched (defaults/tokens.bash).
 #
-# Requires lib/token-format.bash, lib/token-markers.bash and
-# lib/secret-encryption-types.bash sourced by the caller, with
-# SECRET_ENCRYPTION_TYPES_FILE written (the caller checks it exists).
+# Requires log, log_error and log_warning from the caller's lib/log.bash.
 #
 # Required tools: yq 4, find, sed, sha256sum (via hash-base32.sh).
 
@@ -199,59 +196,84 @@ verify_rename() {
   fi
 }
 
-# Hash a Secret template's input set: its raw bytes (no yq, so printer changes
-# cannot move the hash), then the base64 of each token's encrypted value in
-# token order. No token-name prefixes, so a rename with an unchanged value only
-# moves the hash via the template text.
-#
-# Sets SECRET_HASH and SECRET_TOKEN_COUNT. Returns 1 on error.
-checksum_secret_input_set() {
+# Every checksum-marked resource in <tree>. Sets RESOURCE_CHECKSUM_INVENTORY to
+# a 'file<TAB>kind<TAB>name' line for each, and RESOURCE_CHECKSUM_UNMARKED to
+# the same for each whose name ends '-checksum' without its own kind's marker.
+resource_checksum_inventory() {
   local tree="$1"
-  local template_file="$2"
-  local secrets_dir="$3"
-  local length="$4"
+  RESOURCE_CHECKSUM_INVENTORY=""
+  RESOURCE_CHECKSUM_UNMARKED=""
+  local file doc_line doc_kind doc_name own_marker
+  while IFS= read -r -d '' file; do
+    while IFS= read -r doc_line; do
+      doc_kind="${doc_line%%	*}"
+      doc_name="${doc_line#*	}"
+      [[ -z "${doc_name}" || "${doc_name}" == "null" ]] && continue
+      [[ "${doc_name}" != *-checksum ]] && continue
+      own_marker="-$(printf '%s' "${doc_kind}" | tr '[:upper:]' '[:lower:]')-checksum"
+      if [[ "${doc_name}" != *"${own_marker}" ]]; then
+        RESOURCE_CHECKSUM_UNMARKED="${RESOURCE_CHECKSUM_UNMARKED}${file}	${doc_kind}	${doc_name}
+"
+        continue
+      fi
+      RESOURCE_CHECKSUM_INVENTORY="${RESOURCE_CHECKSUM_INVENTORY}${file}	${doc_kind}	${doc_name}
+"
+    done < <(yq ea '(.kind // "") + "	" + (.metadata.name // "")' "${file}" 2>/dev/null || true)
+  done < <(resource_checksum_find_yaml "${tree}")
+}
 
-  # Token order feeds the hash. It sorts on delimited matches: sorting bare
-  # names would reorder inputs (${Ab} before ${A}, but Ab after A) and rename
-  # existing checksummed Secrets. IgnoreUnresolved-covered tokens have no value.
-  local token_regex
-  # shellcheck disable=SC2154 # TOKEN_*_STYLE set by the caller
-  token_regex=$(unresolved_token_regex "${TOKEN_DELIMITER_STYLE}" "${TOKEN_NAME_STYLE}") || return 1
-  local tokens
-  tokens=$(token_markers_file_unmarked_tokens "IgnoreUnresolved" "${template_file}" "${token_regex}" "${TOKEN_DELIMITER_STYLE}")
+# Whether a resource is a Secret in a *.template.yaml, which checksum_tree
+# leaves alone.
+resource_checksum_is_secret_template() {
+  local file="$1"
+  local kind="$2"
+  [[ "${file}" == *.template.yaml && "${kind}" == "Secret" ]]
+}
 
-  local rel_path="${template_file#"${tree}"/}"
-  local input_blob="${RESOURCE_CHECKSUM_AUDIT_DIR:-${OUTPUT_SUB_PATH:-kaptain-out}/run-finalise/secret-checksum-inputs}/${rel_path}.checksum-input"
-  mkdir -p "$(dirname "${input_blob}")"
+# Warn of one RESOURCE_CHECKSUM_UNMARKED entry.
+resource_checksum_warn_unmarked() {
+  local tree="$1"
+  local entry="$2"
+  local file="${entry%%	*}"
+  local doc_kind own_marker
+  doc_kind=$(printf '%s' "${entry}" | cut -f2)
+  own_marker="-$(printf '%s' "${doc_kind}" | tr '[:upper:]' '[:lower:]')-checksum"
+  log_warning "${file#"${tree}"/}: ${doc_kind} '${entry##*	}' ends '-checksum' but not '${own_marker}'; assuming legit resource name - not processed"
+}
 
-  cat "${template_file}" > "${input_blob}"
-
-  local tok value_file
-  while IFS= read -r tok; do
-    [[ -z "${tok}" ]] && continue
-    value_file=$(secret_value_file_for_token "${secrets_dir}" "${tok}" || true)
-    if [[ -z "${value_file}" || ! -f "${value_file}" ]]; then
-      # The substitution gate should already have failed this in all modes.
-      log_error "  Secret template ${rel_path} references token '${tok}'"
-      log_error "  but no value exists at ${secrets_dir}/${tok}.<type>"
-      log_error "  The upstream substitution gate should have failed this build already."
-      return 1
+# Every marked name must be a valid Kubernetes name: the rewrite and its
+# checks only work on name characters. All are reported before failing.
+# Sets RESOURCE_CHECKSUM_NAMES to the names in <inventory>, one per line.
+resource_checksum_check_names() {
+  local tree="$1"
+  local inventory="$2"
+  RESOURCE_CHECKSUM_NAMES=""
+  local invalid=0
+  local entry file doc_name
+  while IFS= read -r entry; do
+    [[ -z "${entry}" ]] && continue
+    file="${entry%%	*}"
+    doc_name="${entry##*	}"
+    if ! is_kubernetes_name "${doc_name}"; then
+      log_error "  ${file#"${tree}"/}: '${doc_name}' is not a valid Kubernetes name"
+      invalid=$((invalid + 1))
     fi
-    printf '%s\n' "$(base64 < "${value_file}" | tr -d '\n')" >> "${input_blob}"
-  done <<< "${tokens}"
-
-  SECRET_HASH=$(hash_base32 "${input_blob}" "${length}")
-  SECRET_TOKEN_COUNT=$(printf '%s' "${tokens}" | grep -c . || true)
+    RESOURCE_CHECKSUM_NAMES="${RESOURCE_CHECKSUM_NAMES}${doc_name}
+"
+  done <<< "${inventory}"
+  if [[ "${invalid}" -gt 0 ]]; then
+    log_error "${invalid} checksum-marked name(s) invalid; names are lowercase a-z, 0-9, '-' and '.'"
+    return 1
+  fi
 }
 
 # See the file header.
-# Usage: checksum_tree <tree> <secrets-dir-or-empty> <order-file>
+# Usage: checksum_tree <tree> <order-file>
 checksum_tree() {
   local tree="$1"
-  local secrets_dir="$2"
-  local order_file="$3"
+  local order_file="$2"
   if [[ -z "${tree}" || -z "${order_file}" ]]; then
-    log_error "checksum_tree: usage: <tree> <secrets-dir-or-empty> <order-file>"
+    log_error "checksum_tree: usage: <tree> <order-file>"
     return 1
   fi
   if [[ ! -d "${tree}" ]]; then
@@ -266,35 +288,23 @@ checksum_tree() {
   resource_checksum_length || return 1
   local length="${RESOURCE_CHECKSUM_LENGTH}"
 
-  # --- 1. Inventory: file<TAB>kind<TAB>name ---
+  # --- 1. Inventory: file<TAB>kind<TAB>name, less the Secret templates ---
+  resource_checksum_inventory "${tree}"
   local inventory=""
-  local warn_lines=""
   local found=0
-  local file doc_line doc_kind doc_name own_marker
-  while IFS= read -r -d '' file; do
-    while IFS= read -r doc_line; do
-      doc_kind="${doc_line%%	*}"
-      doc_name="${doc_line#*	}"
-      [[ -z "${doc_name}" || "${doc_name}" == "null" ]] && continue
-      [[ "${doc_name}" != *-checksum ]] && continue
-      if [[ "${file}" == *.template.yaml && "${doc_kind}" == "Secret" && -z "${secrets_dir}" ]]; then
-        continue
-      fi
-      own_marker="-$(printf '%s' "${doc_kind}" | tr '[:upper:]' '[:lower:]')-checksum"
-      if [[ "${doc_name}" != *"${own_marker}" ]]; then
-        warn_lines="${warn_lines}${file#"${tree}"/}: ${doc_kind} '${doc_name}' ends '-checksum' but not '${own_marker}'; assuming legit resource name - not processed
+  local entry file doc_kind doc_name
+  while IFS= read -r entry; do
+    [[ -z "${entry}" ]] && continue
+    file="${entry%%	*}"
+    doc_kind=$(printf '%s' "${entry}" | cut -f2)
+    resource_checksum_is_secret_template "${file}" "${doc_kind}" && continue
+    inventory="${inventory}${entry}
 "
-        continue
-      fi
-      inventory="${inventory}${file}	${doc_kind}	${doc_name}
-"
-      found=$((found + 1))
-    done < <(yq ea '(.kind // "") + "	" + (.metadata.name // "")' "${file}" 2>/dev/null || true)
-  done < <(resource_checksum_find_yaml "${tree}")
+    found=$((found + 1))
+  done <<< "${RESOURCE_CHECKSUM_INVENTORY}"
 
   # Paths logged tree-relative; the step header states the base.
   log "Found ${found} resources with metadata.name -kind-checksum suffix marker:"
-  local entry
   while IFS= read -r entry; do
     [[ -z "${entry}" ]] && continue
     file="${entry%%	*}"
@@ -302,59 +312,22 @@ checksum_tree() {
   done <<< "${inventory}"
   while IFS= read -r entry; do
     [[ -z "${entry}" ]] && continue
-    log_warning "${entry}"
-  done <<< "${warn_lines}"
+    file="${entry%%	*}"
+    doc_kind=$(printf '%s' "${entry}" | cut -f2)
+    resource_checksum_is_secret_template "${file}" "${doc_kind}" && continue
+    resource_checksum_warn_unmarked "${tree}" "${entry}"
+  done <<< "${RESOURCE_CHECKSUM_UNMARKED}"
   log ""
 
   [[ "${found}" -eq 0 ]] && return 0
 
-  # Every marked name must be a valid Kubernetes name: the rewrite and its
-  # checks only work on name characters. All are reported before failing.
-  local names=""
-  local invalid=0
-  while IFS= read -r entry; do
-    [[ -z "${entry}" ]] && continue
-    file="${entry%%	*}"
-    doc_name="${entry##*	}"
-    if ! is_kubernetes_name "${doc_name}"; then
-      log_error "  ${file#"${tree}"/}: '${doc_name}' is not a valid Kubernetes name"
-      invalid=$((invalid + 1))
-    fi
-    names="${names}${doc_name}
-"
-  done <<< "${inventory}"
-  if [[ "${invalid}" -gt 0 ]]; then
-    log_error "${invalid} checksum-marked name(s) invalid; names are lowercase a-z, 0-9, '-' and '.'"
-    return 1
-  fi
+  resource_checksum_check_names "${tree}" "${inventory}" || return 1
+  local names="${RESOURCE_CHECKSUM_NAMES}"
 
   local processed_keys=""
   local kind_lc marker old_name new_name hash tmp_doc doc_index doc_count counts_before
 
-  # --- 2. Secret templates ---
-  if [[ -n "${secrets_dir}" ]]; then
-    while IFS= read -r entry; do
-      [[ -z "${entry}" ]] && continue
-      file="${entry%%	*}"
-      doc_kind=$(printf '%s' "${entry}" | cut -f2)
-      old_name="${entry##*	}"
-      [[ "${file}" != *.template.yaml || "${doc_kind}" != "Secret" ]] && continue
-
-      checksum_secret_input_set "${tree}" "${file}" "${secrets_dir}" "${length}" || return 1
-      processed_keys="${processed_keys}${file}	${old_name}
-"
-      new_name="${old_name%-secret-checksum}-${SECRET_HASH}"
-      log "Processing ${file#"${tree}"/}:"
-      log "  ${old_name} -> ${new_name} (input set: template + ${SECRET_TOKEN_COUNT} token value(s))"
-      RESOURCE_CHECKSUM_TOTAL_RESOURCES=$((RESOURCE_CHECKSUM_TOTAL_RESOURCES + 1))
-      counts_before=$(marked_name_counts "${tree}" "${names}")
-      rewrite_name_refs "${tree}" "${old_name}" "${new_name}" || return 1
-      verify_rename "${tree}" "Secret" "${old_name}" "${new_name}" "${names}" "${counts_before}" || return 1
-      log ""
-    done <<< "${inventory}"
-  fi
-
-  # --- 3. Remaining kinds in order-file sequence ---
+  # --- 2. Kinds in order-file sequence ---
   local kind
   while IFS= read -r kind; do
     kind="${kind%%#*}"
@@ -370,7 +343,6 @@ checksum_tree() {
       doc_kind=$(printf '%s' "${entry}" | cut -f2)
       old_name="${entry##*	}"
       [[ "${doc_kind}" != "${kind}" ]] && continue
-      [[ "${file}" == *.template.yaml && "${doc_kind}" == "Secret" ]] && continue
       # Defensive; inventory entries are unique.
       case "${processed_keys}" in *"${file}	${old_name}"*) continue ;; esac
       # The inventory guarantees old_name ends "${marker}".
@@ -409,7 +381,7 @@ checksum_tree() {
     done <<< "${inventory}"
   done < "${order_file}"
 
-  # --- 4. Fail on unprocessed marked resources ---
+  # --- 3. Fail on unprocessed marked resources ---
   local leftovers=0
   while IFS= read -r entry; do
     [[ -z "${entry}" ]] && continue

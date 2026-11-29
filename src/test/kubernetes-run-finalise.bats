@@ -551,6 +551,95 @@ EOF
   [[ "${name}" == app-* && "${name}" != app-secret-checksum ]]
 }
 
+@test "run-finalise: a Secret template is renamed from its input set before what names it is hashed" {
+  printf '%s' 'ciphertext' > src/secrets/SomeSecret.age
+  write_manifest secret.template.yaml << 'EOF'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-secret-checksum
+stringData:
+  password: ${SomeSecret}
+EOF
+  write_manifest configmap.yaml << 'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: names-configmap-checksum
+data:
+  secret-name: app-secret-checksum
+EOF
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_output_contains "Found 1 Secret templates with metadata.name -secret-checksum suffix marker:"
+  assert_output_contains "(input set: template + 1 token value(s))"
+  assert_output_contains "Found 1 resources with metadata.name -kind-checksum suffix marker:"
+  local final secret_name configmap_name secret_line configmap_line
+  final="kaptain-out/run-environment/manifests-final"
+  secret_name=$(yq '.metadata.name' "${final}/secret.template.yaml")
+  configmap_name=$(yq '.metadata.name' "${final}/configmap.yaml")
+  [[ "${secret_name}" == app-* && "${secret_name}" != app-secret-checksum ]] || return 1
+  [[ "${configmap_name}" == names-* && "${configmap_name}" != names-configmap-checksum ]] || return 1
+  grep -qxF "  secret-name: ${secret_name}" "${final}/configmap.yaml"
+  secret_line=$(grep -n 'app-secret-checksum ->' <<< "${output}" | cut -d: -f1)
+  configmap_line=$(grep -n 'names-configmap-checksum ->' <<< "${output}" | cut -d: -f1)
+  [ "${secret_line}" -lt "${configmap_line}" ]
+}
+
+@test "run-finalise: with checksum timing deploy a Secret template keeps its marker and other kinds are still hashed" {
+  export ENV_CHECKSUM_SECRETS_TIMING="deploy"
+  printf '%s' 'ciphertext' > src/secrets/SomeSecret.age
+  write_manifest secret.template.yaml << 'EOF'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-secret-checksum
+stringData:
+  password: ${SomeSecret}
+EOF
+  write_manifest configmap.yaml << 'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-configmap-checksum
+data:
+  k: v
+EOF
+  run "$SCRIPT"
+  [ "$status" -eq 0 ]
+  assert_output_contains "Secret markers left in place for the deploy-time pass."
+  assert_output_not_contains "Secret templates with metadata.name"
+  local final configmap_name
+  final="kaptain-out/run-environment/manifests-final"
+  [ "$(yq '.metadata.name' "${final}/secret.template.yaml")" = "app-secret-checksum" ]
+  configmap_name=$(yq '.metadata.name' "${final}/configmap.yaml")
+  [[ "${configmap_name}" == app-* && "${configmap_name}" != app-configmap-checksum ]] || return 1
+}
+
+@test "run-finalise: an invalid marked name anywhere stops the Secret templates being renamed too" {
+  printf '%s' 'ciphertext' > src/secrets/SomeSecret.age
+  write_manifest secret.template.yaml << 'EOF'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: app-secret-checksum
+stringData:
+  password: ${SomeSecret}
+EOF
+  write_manifest configmap.yaml << 'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: Bad.App-configmap-checksum
+data:
+  k: v
+EOF
+  run "$SCRIPT"
+  [ "$status" -ne 0 ]
+  assert_output_contains "configmap.yaml: 'Bad.App-configmap-checksum' is not a valid Kubernetes name"
+  assert_output_not_contains "app-secret-checksum ->"
+}
+
 @test "run-finalise: run-platform: the content data carries the short run kind" {
   export BUILD_KIND="kubernetes-run-platform-meta-environment"
   write_manifest plain.yaml << 'EOF'
