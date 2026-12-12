@@ -392,6 +392,14 @@ check_example_freshness() {
   exit 1
 }
 
+# Pull the shared scripts from their pinned OCI image and enforce no drift.
+# A build says where the build scripts are. Run by hand, they are this repo.
+check_shared_scripts() {
+  log_info "Resolving and enforcing shared scripts"
+  ( cd "${PROJECT_ROOT}" && BUILD_SCRIPTS_REPO_ROOT="${BUILD_SCRIPTS_REPO_ROOT:-${PROJECT_ROOT}}" "${SCRIPT_DIR}/resolve-shared-scripts-dependency.bash" )
+  log_info "Shared scripts match upstream"
+}
+
 # Download schemas from upstream OCI image and enforce no drift
 check_schemas() {
   log_info "Downloading and enforcing KaptainPM.yaml schemas"
@@ -450,6 +458,10 @@ main() {
   export TEST_TARGET_DIR="${PROJECT_ROOT}/${output_sub_path}/test"
 
   # === Fast checks first (fail fast before 10-minute BATS suite) ===
+
+  # Resolve the shared scripts first: every check below then runs against
+  # what the pinned image holds
+  check_shared_scripts
 
   # Check scripts are executable
   check_executables
