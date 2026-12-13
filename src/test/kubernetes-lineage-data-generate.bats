@@ -801,6 +801,7 @@ EOF
     "$(final_lineage_data_path "myenv" "kaptain-app-lineage-data.yaml")"
   local cm
   cm="$(final_lineage_data_path "myenv" "kaptain-app-lineage-data.yaml")"
+  grep -q "^  name: myenv-lineage-data$" "${cm}"
   [ "$(grep -c "app.kubernetes.io/part-of" "${cm}")" -eq 0 ]
   [ "$(grep -c "kaptain.org/product" "${cm}")" -eq 0 ]
   [ "$(grep -c "ProductName" "${cm}")" -eq 0 ]
@@ -836,13 +837,15 @@ EOF
   [ "$(grep -c "app.kubernetes.io/part-of" "${cm}")" -eq 0 ]
   [ "$(grep -c "kaptain.org/product" "${cm}")" -eq 0 ]
   [ "$(grep -c "ProductName" "${cm}")" -eq 0 ]
-  local keys="${TEST_DIR}/kaptain-out/lineage-data/env/keys-for-lineage-data"
+  # Not the inner app's name: both CMs land in the one deploy
+  grep -q "^  name: run-env-test-env-lineage-data$" "${cm}"
+  local keys="${TEST_DIR}/kaptain-out/lineage-data/env/keys-for-env-lineage-data"
   [ -f "${keys}/contents.yaml" ]
   [ -f "${keys}/contents-resolved.yaml" ]
   [ -f "${keys}/consumption-report.yaml" ]
   [ -f "${keys}/resources.yaml" ]
   [ ! -f "${keys}/contract.yaml" ]
-  grep -q "name: run-env-test-lineage-data" "${keys}/resources.yaml"
+  grep -q "name: run-env-test-env-lineage-data$" "${keys}/resources.yaml"
 }
 
 @test "env-section: env record fails loudly when the consumption report is missing" {
@@ -891,6 +894,8 @@ EOF
     "$(final_lineage_data_path "myrp" "kaptain-app-lineage-data.yaml")"
   grep -q "kaptain.org/build-kind: \"kubernetes-run-platform-meta-environment\"" \
     "$(final_lineage_data_path "myrp" "kaptain-app-lineage-data.yaml")"
+  grep -q "^  name: myrp-lineage-data$" \
+    "$(final_lineage_data_path "myrp" "kaptain-app-lineage-data.yaml")"
 }
 
 @test "env-section: kubernetes-run-platform-meta-environment + rp produces the platform record" {
@@ -908,10 +913,13 @@ EOF
   [ "$(grep -c "app.kubernetes.io/part-of" "${cm}")" -eq 0 ]
   [ "$(grep -c "kaptain.org/product" "${cm}")" -eq 0 ]
   [ "$(grep -c "ProductName" "${cm}")" -eq 0 ]
-  local keys="${TEST_DIR}/kaptain-out/lineage-data/rp/keys-for-lineage-data"
+  # Not the inner app's name: both CMs land in the one deploy
+  grep -q "^  name: run-platform-test-env-lineage-data$" "${cm}"
+  local keys="${TEST_DIR}/kaptain-out/lineage-data/rp/keys-for-env-lineage-data"
   [ -f "${keys}/contents.yaml" ]
   [ -f "${keys}/consumption-report.yaml" ]
   [ ! -f "${keys}/contract.yaml" ]
+  grep -q "name: run-platform-test-env-lineage-data$" "${keys}/resources.yaml"
 }
 
 @test "env-section: kubernetes-run-platform-meta-environment without ENV_BUILD_SECTION defaults to the rp record" {
