@@ -111,6 +111,9 @@ EOF
   run_script
   [ "${status}" -eq 0 ]
 
+  # The file sets nothing, so nothing is counted as loaded from it
+  assert_output_contains "Loaded 0 value(s) from KaptainPM.yaml"
+
   # The kind matches BUILD_KIND and is published
   assert_output_contains "Kind matched: test-build"
   assert_github_output "BUILD_KIND" "test-build"
@@ -241,6 +244,10 @@ EOF
   run_script
   [ "${status}" -eq 0 ]
 
+  # The count the script logs for this file. It is pinned so a change to how
+  # the fields are read cannot quietly count them differently.
+  assert_output_contains "Loaded 24 value(s) from KaptainPM.yaml"
+
   # String forms of the two release and change source switches
   assert_github_output "GITHUB_RELEASE_ENABLED" "false"
   assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "false"
@@ -327,6 +334,8 @@ EOF
   run_script
   [ "${status}" -eq 0 ]
 
+  assert_output_contains "Loaded 7 value(s) from KaptainPM.yaml"
+
   # Bare boolean false is preserved
   assert_github_output "GITHUB_RELEASE_ENABLED" "false"
   assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "false"
@@ -342,6 +351,251 @@ EOF
   # targetIncludeNamespace=false: namespace emitted empty despite platform default
   assert_github_output "DOCKER_TARGET_NAMESPACE" ""
   [[ "$output" == *"targetIncludeNamespace=false"* ]] || return 1
+}
+
+# =============================================================================
+# The mapping table
+#
+# Most fields reach their variable through one table of <yaml path>:<VARIABLE>
+# pairs in the script. These tests hold whatever reads that table to three
+# things: every pair is honoured, a value never lands under a neighbour's name
+# whichever fields are set or missing, and a value is exported exactly as
+# written. They take the table from the script, so a new pair is covered the
+# day it is added.
+# =============================================================================
+
+# The table, one "<yaml path> <VARIABLE>" per line, in the script's order
+mapped_fields() {
+  awk '/^MAPPINGS=\(/ { inside = 1; next } inside && /^\)/ { inside = 0 } inside' "${SCRIPT}" \
+    | sed -n -E 's/^[[:space:]]*"([^":]+):([^"]+)".*$/\1 \2/p'
+}
+
+# Write a file that sets mapped fields, each to a value that says which field
+# it is (value-<position in the table>), and note what must follow from it.
+# Usage: write_pm_mapped_fields <all|odd|even>
+# Sets MAPPED_EXPORTS and MAPPED_LOG_LINES to files of the expected lines, and
+# MAPPED_PLATFORM_SET to true when docker.platform is among the fields set.
+write_pm_mapped_fields() {
+  local which="${1}" position=0 path name value
+  local expression='.apiVersion = "kaptain.org/1.10" | .kind = "test-build"'
+  MAPPED_EXPORTS="${TEST_DIR}/mapped-exports-expected"
+  MAPPED_LOG_LINES="${TEST_DIR}/mapped-log-lines-expected"
+  MAPPED_PLATFORM_SET="false"
+  : > "${MAPPED_EXPORTS}"
+  : > "${MAPPED_LOG_LINES}"
+  while read -r path name; do
+    position=$((position + 1))
+    if [[ "${which}" == "odd" && $((position % 2)) -eq 0 ]]; then continue; fi
+    if [[ "${which}" == "even" && $((position % 2)) -eq 1 ]]; then continue; fi
+    value="value-${position}"
+    # The one mapped field whose value the script checks: it must be a real
+    # platform, so it is asserted by name instead of by its position
+    if [[ "${path}" == "spec.main.docker.platform" ]]; then
+      expression="${expression} | .${path} = \"linux/amd64\""
+      MAPPED_PLATFORM_SET="true"
+      continue
+    fi
+    expression="${expression} | .${path} = \"${value}\""
+    echo "${name}=${value}" >> "${MAPPED_EXPORTS}"
+    echo "Field .${path} = \"${value}\" exported as ${name}" >> "${MAPPED_LOG_LINES}"
+  done < <(mapped_fields)
+  if [[ "${position}" -lt 200 ]]; then
+    echo "Only ${position} mappings were read from ${SCRIPT}: has the table moved?"
+    return 1
+  fi
+  yq -n "${expression}" > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml"
+}
+
+# Every value-<n> in a file of NAME=value lines must be an expected one under
+# its expected name, and every expected one must be there. A stray, a missing
+# one and one under the wrong name all show up in the difference.
+# Usage: assert_mapped_exports <file>
+assert_mapped_exports() {
+  local actual="${TEST_DIR}/mapped-exports-actual"
+  grep -E '^[A-Z0-9_]+=value-[0-9]+$' "${1}" | sort -u > "${actual}" || true
+  if ! diff <(sort "${MAPPED_EXPORTS}") "${actual}"; then
+    echo "Mapped exports in ${1} differ (< expected, > actual)"
+    return 1
+  fi
+}
+
+# GITHUB_OUTPUT, all of it, must be what a file that sets nothing gives, with
+# the fields that were set laid over it: no line more, none fewer, none changed.
+# Usage: assert_exports_are_nothing_set_plus_mapped <exports-of-nothing-set>
+assert_exports_are_nothing_set_plus_mapped() {
+  local expected="${TEST_DIR}/all-exports-expected" actual="${TEST_DIR}/all-exports-actual"
+  local laid_over="${TEST_DIR}/mapped-exports-laid-over"
+  cp "${MAPPED_EXPORTS}" "${laid_over}"
+  if [[ "${MAPPED_PLATFORM_SET}" == "true" ]]; then
+    echo "DOCKER_PLATFORM=linux/amd64" >> "${laid_over}"
+  fi
+  {
+    awk -F= 'NR == FNR { set[$1] = 1; next } !($1 in set)' "${laid_over}" "${1}"
+    cat "${laid_over}"
+  } | sort -u > "${expected}"
+  sort -u "${GITHUB_OUTPUT}" > "${actual}"
+  if ! diff "${expected}" "${actual}"; then
+    echo "GITHUB_OUTPUT differs from nothing set plus the mapped fields (< expected, > actual)"
+    return 1
+  fi
+}
+
+# The same for the log: one line per field set, naming its path, and no other
+assert_mapped_log_lines() {
+  local actual="${TEST_DIR}/mapped-log-lines-actual"
+  echo "${output}" | grep -E '^Field \.[^ ]+ = "value-[0-9]+" exported as [A-Z0-9_]+$' | sort -u > "${actual}" || true
+  if ! diff <(sort "${MAPPED_LOG_LINES}") "${actual}"; then
+    echo "Mapped log lines differ (< expected, > actual)"
+    return 1
+  fi
+}
+
+# Usage: assert_github_output_line <the whole line, exactly>
+assert_github_output_line() {
+  if ! grep -qxF -- "${1}" "${GITHUB_OUTPUT}"; then
+    echo "No such line in GITHUB_OUTPUT: ${1}"
+    return 1
+  fi
+}
+
+# Usage: assert_not_exported <VARIABLE>
+assert_not_exported() {
+  local count
+  count=$(grep -c "^${1}=" "${GITHUB_OUTPUT}" || true)
+  if [[ "${count}" -ne 0 ]]; then
+    echo "${1} was exported: $(grep "^${1}=" "${GITHUB_OUTPUT}")"
+    return 1
+  fi
+}
+
+# Four runs: nothing set, to know what the script exports regardless, then the
+# whole table at once, then each half of it with the other half missing. The
+# halves put every field between two neighbours in the other state, both ways
+# round.
+@test "mapping table: all of it, then each half, every field is exported under its own name and nothing else changes" {
+  # The reference flow reads the same values from its own file
+  export REFERENCE_SCRIPT_OUTPUT="${TEST_DIR}/reference-script-output"
+
+  write_pm
+  run_script
+  [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+  sort -u "${GITHUB_OUTPUT}" > "${TEST_DIR}/exports-of-nothing-set"
+
+  local which
+  for which in all odd even; do
+    echo "With ${which} of the mapped fields set:"
+    write_pm_mapped_fields "${which}" || return 1
+    : > "${GITHUB_OUTPUT}"
+    : > "${REFERENCE_SCRIPT_OUTPUT}"
+    run_script
+    [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+    assert_exports_are_nothing_set_plus_mapped "${TEST_DIR}/exports-of-nothing-set" || return 1
+    assert_mapped_exports "${REFERENCE_SCRIPT_OUTPUT}" || return 1
+    assert_mapped_log_lines || return 1
+  done
+}
+
+# What the script does today with values that are awkward to carry, pinned so
+# that a change to how the table is read cannot alter any of it unnoticed. Not
+# all of it is by design: the checks that are not say so.
+@test "mapping table: awkward values are exported exactly as written, and empty ones are skipped" {
+  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
+apiVersion: kaptain.org/1.10
+kind: test-build
+metadata:
+  description: |-
+    first line
+    second line
+spec:
+  global:
+    configSubPath: "two words"
+    secretsSubPath: "  padded  "
+    tokens:
+      nameValidation: "null"
+      substitutionPasses: 42
+      valueTrailingNewline: TRUE
+    release:
+      versioning:
+        maxParts: -3
+        strategy: "017"
+        patternType: "true"
+        useSourceVersionExact: False
+        source:
+          subPath: ""
+          fileName: ~
+          pattern: {}
+          prefixParts: []
+        sourceTwo:
+          subPath: "{}"
+          fileName: "[]"
+          pattern: 0
+          prefixParts: null
+  main:
+    hooks:
+      preBuild: 'a=b,c=d'
+      preTaggingTests: 'http://x/y#frag: yes'
+      postVersionsAndNaming: 'it''s "quoted"'
+      preDockerPrepare: 'back\slash and \n stays'
+      postDockerTests: '$(touch pwned) `touch pwned2` ${HOME}'
+      prePackagePrepare: '*.yaml ? [a-z]'
+      postPackageTests: "tab\there"
+      prePublish: 'naïve ✓'
+      postBuild: '-n -e looks like echo flags'
+    manifests:
+      subPath: 'after the awkward ones'
+EOF
+  run_script
+  [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+  assert_output_contains "Loaded 21 value(s) from KaptainPM.yaml" || return 1
+
+  # Spaces inside a value, and at either end of it
+  assert_github_output_line 'CONFIG_SUB_PATH=two words' || return 1
+  assert_github_output_line 'SECRETS_SUB_PATH=  padded  ' || return 1
+
+  # Numbers and booleans, bare and quoted: booleans always lowercase
+  assert_github_output_line 'TOKEN_SUBSTITUTION_PASSES=42' || return 1
+  assert_github_output_line 'TAG_VERSION_MAX_PARTS=-3' || return 1
+  assert_github_output_line 'TAG_VERSION_SOURCE_TWO_PATTERN=0' || return 1
+  assert_github_output_line 'TAG_VERSION_CALCULATION_STRATEGY=017' || return 1
+  assert_github_output_line 'CONFIG_VALUE_TRAILING_NEWLINE=true' || return 1
+  assert_github_output_line 'TAG_VERSION_USE_SOURCE_VERSION_EXACT=false' || return 1
+  assert_github_output_line 'TAG_VERSION_PATTERN_TYPE=true' || return 1
+
+  # Characters that mean something to a shell, to YAML or to echo
+  assert_github_output_line 'HOOK_PRE_BUILD_SCRIPT_SUB_PATH=a=b,c=d' || return 1
+  assert_github_output_line 'HOOK_PRE_TAGGING_TESTS_SCRIPT_SUB_PATH=http://x/y#frag: yes' || return 1
+  assert_github_output_line "HOOK_POST_VERSIONS_AND_NAMING_SCRIPT_SUB_PATH=it's \"quoted\"" || return 1
+  assert_github_output_line 'HOOK_PRE_DOCKER_PREPARE_SCRIPT_SUB_PATH=back\slash and \n stays' || return 1
+  assert_github_output_line 'HOOK_PRE_PACKAGE_PREPARE_SCRIPT_SUB_PATH=*.yaml ? [a-z]' || return 1
+  assert_github_output_line $'HOOK_POST_PACKAGE_TESTS_SCRIPT_SUB_PATH=tab\there' || return 1
+  assert_github_output_line 'HOOK_PRE_PUBLISH_SCRIPT_SUB_PATH=naïve ✓' || return 1
+  assert_github_output_line 'HOOK_POST_BUILD_SCRIPT_SUB_PATH=-n -e looks like echo flags' || return 1
+
+  # A value is data: nothing in it is ever run or expanded
+  assert_github_output_line 'HOOK_POST_DOCKER_TESTS_SCRIPT_SUB_PATH=$(touch pwned) `touch pwned2` ${HOME}' || return 1
+  [[ ! -e "${TEST_DIR}/pwned" && ! -e "${TEST_DIR}/pwned2" ]] || return 1
+
+  # The field after all of those is still under its own name
+  assert_github_output_line 'MANIFESTS_SUB_PATH=after the awkward ones' || return 1
+
+  # Nothing to export: the empty string, null, an empty map and an empty list
+  assert_not_exported "TAG_VERSION_SOURCE_SUB_PATH" || return 1
+  assert_not_exported "TAG_VERSION_SOURCE_TWO_PREFIX_PARTS" || return 1
+  assert_not_exported "TAG_VERSION_SOURCE_CUSTOM_PATTERN" || return 1
+  assert_not_exported "TAG_VERSION_PREFIX_PARTS" || return 1
+
+  # As it is today, not by design: the quoted strings "null", "{}" and "[]"
+  # are skipped as if they were the real thing
+  assert_not_exported "TOKEN_NAME_VALIDATION" || return 1
+  assert_not_exported "TAG_VERSION_SOURCE_TWO_SUB_PATH" || return 1
+  assert_not_exported "TAG_VERSION_SOURCE_TWO_FILE_NAME" || return 1
+
+  # As it is today, not by design: a null written as ~ is exported as a tilde
+  assert_github_output_line 'TAG_VERSION_SOURCE_FILE_NAME=~' || return 1
+
+  # As it is today, not by design: a value of several lines is written as
+  # several lines, the later ones with no name in front of them
+  [[ "$(grep -A1 -xF 'METADATA_DESCRIPTION=first line' "${GITHUB_OUTPUT}" | tail -1)" == "second line" ]] || return 1
 }
 
 # =============================================================================
