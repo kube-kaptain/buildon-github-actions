@@ -598,6 +598,50 @@ EOF
   [[ "$(grep -A1 -xF 'METADATA_DESCRIPTION=first line' "${GITHUB_OUTPUT}" | tail -1)" == "second line" ]] || return 1
 }
 
+# A plain value where the table expects a map with fields under it. yq finds
+# nothing at all down such a path, which must read as absent and must not push
+# the fields after it out of step.
+@test "mapping table: a plain value where a map is expected reads as absent, and the fields after it are unharmed" {
+  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
+apiVersion: kaptain.org/1.10
+kind: test-build
+spec:
+  global:
+    release: not-a-map
+  main:
+    hooks: not-a-map
+    manifests:
+      subPath: after the plain ones
+EOF
+  run_script
+  [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+  assert_output_contains "Loaded 1 value(s) from KaptainPM.yaml" || return 1
+  assert_github_output_line 'MANIFESTS_SUB_PATH=after the plain ones' || return 1
+  assert_not_exported "HOOK_PRE_BUILD_SCRIPT_SUB_PATH" || return 1
+  assert_not_exported "HOOK_POST_BUILD_SCRIPT_SUB_PATH" || return 1
+  assert_not_exported "TAG_VERSION_MAX_PARTS" || return 1
+}
+
+# A list where the table expects a map is an error to yq. The load fails, and
+# says so, before any mapped field is exported: with a value missing, every
+# field after it would be under another field's name.
+@test "mapping table: a list where a map is expected fails the load before anything mapped is exported" {
+  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
+apiVersion: kaptain.org/1.10
+kind: test-build
+spec:
+  global:
+    configSubPath: before the list
+  main:
+    hooks:
+      - a list where a map is expected
+EOF
+  run_script
+  [[ "${status}" -eq 1 ]] || { echo "${output}"; return 1; }
+  assert_output_contains "yq did not give one value per field" || return 1
+  assert_not_exported "CONFIG_SUB_PATH" || return 1
+}
+
 # =============================================================================
 # Target registry/namespace resolution (authoritative - no later resolve step)
 # =============================================================================

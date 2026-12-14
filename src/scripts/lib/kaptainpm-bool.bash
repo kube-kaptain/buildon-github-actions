@@ -20,6 +20,30 @@ kaptainpm_value() {
   yq -r ".${2} | select(tag == \"!!bool\") |= (. | to_json)" "${1}"
 }
 
+# The same read as kaptainpm_value, for many paths in one yq run instead of a
+# run each. Prints one value per path, in the order given, each followed by a
+# NUL, so a value of several lines is still one value.
+#
+# A value keeps the trailing newlines that command substitution strips from
+# kaptainpm_value's (yq ends a block scalar and a lowercased boolean with
+# one): strip them to get the same text.
+#
+# Each path's results are collected and the first taken, so a path always
+# gives exactly one value and the values cannot slip out of step with the
+# paths. A path through something that is not a map gives yq nothing at all,
+# where kaptainpm_value prints an empty line: here it gives null, and both
+# mean absent.
+#
+# Usage: kaptainpm_values <file> <yaml.path>...
+kaptainpm_values() {
+  local file="${1}" expression="" path
+  shift
+  for path in "$@"; do
+    expression="${expression:+${expression}, }([.${path} | select(tag == \"!!bool\") |= (. | to_json)] | .[0])"
+  done
+  yq -r -0 "${expression}" "${file}"
+}
+
 # Usage: kaptainpm_bool <file> <yaml.path> <default>
 kaptainpm_bool() {
   local value
