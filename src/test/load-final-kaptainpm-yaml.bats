@@ -98,43 +98,48 @@ EOF
   assert_output_contains "Kind mismatch"
 }
 
-@test "succeeds when kind matches BUILD_KIND" {
-  write_pm "test-build"
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_output_contains "Kind matched: test-build"
-}
+# =============================================================================
+# The minimal file
+# =============================================================================
 
-@test "publishes the checked kind as BUILD_KIND" {
+# A file with only its kind, in the stock environment, is one input. Every
+# check that needs nothing more shares this one run: a run costs seconds, and
+# the same input gives the same output however many times it is asked.
+@test "minimal file: kind is checked, defaults apply, nothing optional is exported" {
   write_pm "test-build"
+  unset RELEASE_BRANCH 2>/dev/null || true
   run_script
   [ "${status}" -eq 0 ]
+
+  # The kind matches BUILD_KIND and is published
+  assert_output_contains "Kind matched: test-build"
   assert_github_output "BUILD_KIND" "test-build"
+
+  # Defaults for fields the file does not set
+  assert_github_output "OUTPUT_SUB_PATH" "kaptain-out"
+  assert_github_output "GITHUB_RELEASE_ENABLED" "true"
+  assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "true"
+  assert_github_output "KUBERNETES_WORKLOAD_TYPE" "deployment"
+  assert_github_output "KUBERNETES_CONFIGMAP_SUB_PATH" "src/configmap"
+  assert_github_output "KUBERNETES_SECRET_TEMPLATE_SUB_PATH" "src/secret.template"
+
+  # No incoming RELEASE_BRANCH and no file config: main
+  assert_github_output "RELEASE_BRANCH" "main"
+
+  # Registry and namespace: the platform defaults are used, and always emitted
+  assert_github_output "DOCKER_TARGET_REGISTRY" "ghcr.io"
+  assert_github_output "DOCKER_TARGET_NAMESPACE" "kube-kaptain"
+
+  # DOCKER_REGISTRY_LOGINS is not exported when absent
+  assert_output_not_contains "DOCKER_REGISTRY_LOGINS"
+
+  # No pending builtin tokens file is a silent no-op
+  [ ! -d "${TEST_DIR}/kaptain-out/builtin-resolved-tokens" ]
 }
 
 # =============================================================================
 # Default-when-absent fields
 # =============================================================================
-
-@test "OUTPUT_SUB_PATH defaults to kaptain-out when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "OUTPUT_SUB_PATH" "kaptain-out"
-}
-
-@test "OUTPUT_SUB_PATH uses value from yaml when present" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  global:
-    outputSubPath: custom-out
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "OUTPUT_SUB_PATH" "custom-out"
-}
 
 # The fallback comes from defaults/output-sub-path.bash, which is env
 # overridable by design, so a wrapper supplied value is honoured when the yaml
@@ -167,13 +172,6 @@ EOF
   run_script
   [ "${status}" -eq 0 ]
   assert_github_output "GITHUB_RELEASE_ENABLED" "false"
-}
-
-@test "GITHUB_RELEASE_ENABLED defaults to true when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "GITHUB_RELEASE_ENABLED" "true"
 }
 
 @test "GITHUB_RELEASE_ENABLED uses string value from yaml when present" {
@@ -225,13 +223,6 @@ EOF
   assert_github_output "KUBERNETES_SERVICE_GENERATION_ENABLED" "true"
 }
 
-@test "CHANGE_SOURCE_NOTE_ENABLED defaults to true when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "true"
-}
-
 @test "CHANGE_SOURCE_NOTE_ENABLED uses string value from yaml when present" {
   cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.10
@@ -260,13 +251,6 @@ EOF
   run_script
   [ "${status}" -eq 0 ]
   assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "false"
-}
-
-@test "KUBERNETES_WORKLOAD_TYPE defaults to deployment when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_WORKLOAD_TYPE" "deployment"
 }
 
 @test "KUBERNETES_WORKLOAD_TYPE uses value from yaml when present" {
@@ -384,20 +368,6 @@ EOF
   assert_github_output "KUBERNETES_NAMESPACE_ADDITIONAL_ANNOTATIONS" "owner=platform-team"
 }
 
-@test "KUBERNETES_CONFIGMAP_SUB_PATH defaults to src/configmap when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_CONFIGMAP_SUB_PATH" "src/configmap"
-}
-
-@test "KUBERNETES_SECRET_TEMPLATE_SUB_PATH defaults to src/secret.template when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_SECRET_TEMPLATE_SUB_PATH" "src/secret.template"
-}
-
 # =============================================================================
 # JSON extraction fields
 # =============================================================================
@@ -420,13 +390,6 @@ EOF
   value=$(github_output_value "DOCKER_REGISTRY_LOGINS")
   [[ -n "${value}" ]] || return 1
   [[ "${value}" == *"ghcr.io"* ]] || return 1
-}
-
-@test "DOCKER_REGISTRY_LOGINS not exported when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_output_not_contains "DOCKER_REGISTRY_LOGINS"
 }
 
 @test "VENDOR_HELM_RENDERED_MOVE_FILES exported as JSON when present" {
@@ -614,14 +577,6 @@ EOF
   assert_github_output "DOCKER_TARGET_NAMESPACE" "my-ns"
 }
 
-@test "registry/namespace: platform defaults used when spec absent, always emitted" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "DOCKER_TARGET_REGISTRY" "ghcr.io"
-  assert_github_output "DOCKER_TARGET_NAMESPACE" "kube-kaptain"
-}
-
 @test "targetIncludeNamespace=false: namespace emitted empty despite platform default" {
   cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.10
@@ -708,14 +663,6 @@ YAML
   [ "${status}" -eq 0 ]
   assert_github_output "RELEASE_BRANCH" "trunk"
   assert_github_output "ADDITIONAL_RELEASE_BRANCHES" "main-1.34"
-}
-
-@test "no incoming RELEASE_BRANCH and no file config: defaults to main" {
-  write_pm
-  unset RELEASE_BRANCH 2>/dev/null || true
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "RELEASE_BRANCH" "main"
 }
 
 # =============================================================================
@@ -917,14 +864,6 @@ EOF
   run_script
   [[ "${status}" -eq 0 ]] || return 1
   [[ "$(cat "$(token_file build/BuildMode custom-out)")" == "build_server" ]] || return 1
-}
-
-@test "no pending file is a silent no-op" {
-  write_pm
-
-  run_script
-  [ "${status}" -eq 0 ]
-  [ ! -d "${TEST_DIR}/kaptain-out/builtin-resolved-tokens" ]
 }
 
 @test "unknown record type fails the build" {
@@ -1142,11 +1081,13 @@ EOF2
   [[ -f "${TEST_DIR}/build/out/file" ]] || return 1
 }
 
-@test "output dir: with no starting dir the configured one is just created" {
+@test "output dir: with no starting dir the configured one is just created, and exported" {
   write_pm_output_sub_path custom-out
   run_script
   [[ "${status}" -eq 0 ]] || return 1
   [[ -d "${TEST_DIR}/custom-out" ]] || return 1
+  # OUTPUT_SUB_PATH uses the value from the file when present
+  assert_github_output "OUTPUT_SUB_PATH" "custom-out"
 }
 
 @test "output dir: the same value as the starting dir touches nothing" {
@@ -1292,21 +1233,14 @@ assert_needs_emulation() {
   assert_needs_emulation aarch64 linux/386 true || return 1
 }
 
-@test "docker.platform: a multi-platform build needs emulation on either host" {
+@test "docker.platform: a multi-platform build needs emulation on either host, and the log names the arches" {
   assert_needs_emulation x86_64 linux/amd64,linux/arm64 true || return 1
+  assert_output_contains "Docker platform linux/amd64,linux/arm64 on a x86_64 host: emulation needed for arm64" || return 1
   assert_needs_emulation aarch64 linux/arm64,linux/amd64 true || return 1
 }
 
 @test "docker.platform: an unrecognised host arch needs emulation for everything" {
   assert_needs_emulation riscv64 linux/amd64 true || return 1
-}
-
-@test "docker.platform: the log names the arches that need emulation" {
-  mock_host_arch x86_64
-  write_pm_platform linux/amd64,linux/arm64
-  run_script
-  [[ "${status}" -eq 0 ]] || return 1
-  assert_output_contains "Docker platform linux/amd64,linux/arm64 on a x86_64 host: emulation needed for arm64"
 }
 
 @test "docker.platform: not set, the default decides" {
