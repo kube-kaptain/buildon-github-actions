@@ -287,7 +287,9 @@ EOF
   run "$SCRIPT"
   [[ "$status" -eq 0 ]] || return 1
 
-  [[ "$(recorded_value GIT_HASH_FULL)" =~ ^[0-9a-f]{40}$ ]] || return 1
+  # Compared with git's own answer, not a length: SHA-1 ids are 40 long and
+  # SHA-256 ids are 64.
+  [[ "$(recorded_value GIT_HASH_FULL)" == "$(git -C "${REPO_DIR}" rev-parse HEAD)" ]] || return 1
   [[ "$(recorded_value GIT_HASH_SHORT)" =~ ^[0-9a-f]{7}$ ]] || return 1
   # Branch was initialised to main in setup.
   [[ "$(recorded_value GIT_BRANCH)" == "main" ]] || return 1

@@ -367,7 +367,7 @@ main() {
   export YQ_PROJECT_NAME="${PROJECT_NAME}"
   export YQ_REPOSITORY_OWNER="${REPOSITORY_OWNER}"
   export YQ_TAG="${GIT_TAG}"
-  export YQ_GIT_SHA1="${head_sha}"
+  export YQ_GIT_HASH="${head_sha}"
   export YQ_GENERATED="${generated}"
   export YQ_COMMIT_COUNT="${commit_count}"
   export YQ_CHANGE_SOURCE_TYPE="${CHANGE_SOURCE_TYPE}"
@@ -379,7 +379,7 @@ main() {
     .change.repository-name = strenv(YQ_PROJECT_NAME) |
     .change.repository-owner = strenv(YQ_REPOSITORY_OWNER) |
     .change.tag = strenv(YQ_TAG) |
-    .change.git-sha1 = strenv(YQ_GIT_SHA1) |
+    .change.git-hash = strenv(YQ_GIT_HASH) |
     .change.generated = strenv(YQ_GENERATED) |
     .change.commit-count = (strenv(YQ_COMMIT_COUNT) | to_number)
   ' > "${OUTPUT_FILE}"
@@ -387,8 +387,8 @@ main() {
   # Add optional fields only when non-empty
   if [[ -n "${previous_tag}" ]]; then
     export YQ_PREVIOUS_TAG="${previous_tag}"
-    export YQ_PREVIOUS_GIT_SHA1="${previous_sha}"
-    yq -i '.change.previous-tag = strenv(YQ_PREVIOUS_TAG) | .change.previous-git-sha1 = strenv(YQ_PREVIOUS_GIT_SHA1)' "${OUTPUT_FILE}"
+    export YQ_PREVIOUS_GIT_HASH="${previous_sha}"
+    yq -i '.change.previous-tag = strenv(YQ_PREVIOUS_TAG) | .change.previous-git-hash = strenv(YQ_PREVIOUS_GIT_HASH)' "${OUTPUT_FILE}"
   fi
 
   # Change source fields

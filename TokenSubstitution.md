@@ -101,7 +101,7 @@ Always available:
 | `BUILD_MODE` | `build_server` or `local` (from env, pinned by `kaptain-init`) |
 | `BUILD_PLATFORM` | Runtime label (e.g. `github-actions`, `local`); pinned by `kaptain-init` |
 | `IMAGE_BUILD_COMMAND` | `docker` or `podman`; pinned by `kaptain-init` |
-| `GIT_HASH_FULL` | `git rev-parse HEAD` at build start; pinned by `kaptain-init` |
+| `GIT_HASH_FULL` | `git rev-parse HEAD` at build start; pinned by `kaptain-init`. 40 chars for SHA-1, 64 for SHA-256 |
 | `GIT_HASH_SHORT` | `git rev-parse --short=7 HEAD` at build start; pinned by `kaptain-init` |
 | `GIT_BRANCH` | `git rev-parse --abbrev-ref HEAD` at build start; pinned by `kaptain-init` |
 | `GIT_REPOSITORY_NAME` | Always set; written by `versions-and-naming` |
