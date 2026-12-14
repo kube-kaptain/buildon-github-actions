@@ -137,6 +137,8 @@ bats <specific-file>.bats
   - Any change under `src/scripts/`: also run `.github/bin/check-token-patterns.bash` and `.github/bin/check-schema-validator-calls.bash`.
   - Anything added to `src/scripts/defaults/*.bash`: every `hook-*` script that sources that file must export it (`hook-*.bats` "exports all inputs from sourced defaults"). Defaults files are user inputs only. An internal switch is read with `${VAR:-default}` at its use site, not declared in defaults.
   - Changed a defaults file or `src/scripts/lib/`: run every `src/test/hook-*.bats` as well as the obvious suites.
+- The full suite runs every suite that makes or clones a git repo twice: once on SHA-1 repos and once on SHA-256. A test that touches git must not assume an id is 40 characters. To run one on SHA-256 locally: `GIT_DEFAULT_HASH=sha256 bats <specific-file>.bats`.
+- Fixture bundles come in two sets with the same scenarios: `src/test/fixtures/` (SHA-1) and `src/test/fixtures-sha256/`. `src/test/repo-gen/` makes one set per run, the SHA-256 one when `GIT_DEFAULT_HASH=sha256` is set. A new or changed scenario needs both sets regenerated for that scenario's script.
 
 ## Bugs Found During Implementation
 

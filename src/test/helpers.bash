@@ -21,6 +21,12 @@ LIB_DIR="$PROJECT_ROOT/src/scripts/lib"
 PLUGINS_DIR="$PROJECT_ROOT/src/scripts/plugins"
 REPO_PROVIDERS_DIR="$PLUGINS_DIR/kubernetes-manifests-repo-providers"
 FIXTURES_DIR="$PROJECT_ROOT/src/test/fixtures"
+# The suite's second pass runs the git tests on SHA-256 repos. git init follows
+# GIT_DEFAULT_HASH by itself; a clone takes the format of what it clones, so
+# the bundles come from the matching set.
+if [[ "${GIT_DEFAULT_HASH:-}" == "sha256" ]]; then
+  FIXTURES_DIR="${FIXTURES_DIR}-sha256"
+fi
 
 # validate-tooling selects the provider in a real build; tests have no
 # validate-tooling step, so select the same way it does - jv first, then

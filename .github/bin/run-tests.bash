@@ -58,6 +58,29 @@ run_local() {
   bats --jobs "${jobs}" --no-parallelize-within-files *.bats
 }
 
+# Run the suites that make or clone git repos a second time, on SHA-256 repos.
+# git init follows GIT_DEFAULT_HASH, and helpers.bash picks the SHA-256
+# fixture bundles to match. The suites are found by what they call, so a new
+# one is picked up without being listed here. Artifacts go to their own dir,
+# leaving the first pass's in place.
+run_local_sha256() {
+  local jobs
+  jobs=$(detect_jobs)
+  cd "$TEST_DIR"
+  local suites=()
+  local suite
+  while IFS= read -r suite; do
+    suites+=("${suite}")
+  done < <(grep -lE 'create_test_repo|clone_fixture|git (-C [^ ]+ )?(init|clone)' *.bats)
+  if [[ ${#suites[@]} -eq 0 ]]; then
+    log_error "No suites that make or clone git repos were found for the SHA-256 pass"
+    exit 1
+  fi
+  log_info "Running ${#suites[@]} git suites again on SHA-256 repositories (--jobs ${jobs})"
+  GIT_DEFAULT_HASH=sha256 TEST_TARGET_DIR="${TEST_TARGET_DIR}-sha256" \
+    bats --jobs "${jobs}" --no-parallelize-within-files "${suites[@]}"
+}
+
 # Check all scripts are executable
 check_executables() {
   log_info "Checking scripts are executable"
@@ -450,7 +473,7 @@ main() {
 
   # Clear and recreate test artifact directory
   local output_sub_path="${OUTPUT_SUB_PATH:-kaptain-out}"
-  rm -rf "${PROJECT_ROOT}/${output_sub_path}/test"
+  rm -rf "${PROJECT_ROOT}/${output_sub_path}/test" "${PROJECT_ROOT}/${output_sub_path}/test-sha256"
   mkdir -p "${PROJECT_ROOT}/${output_sub_path}/test"
   log_info "Cleared ${output_sub_path}/test/ for test artifacts"
   # Survives the sanitising below, so test artifacts follow a configured
@@ -518,6 +541,7 @@ main() {
     exit 1
   fi
   run_local
+  run_local_sha256
 
   log_info "All tests passed!"
 }
