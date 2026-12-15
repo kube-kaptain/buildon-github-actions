@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2025-2026 Kaptain contributors (Fred Cooke)
+#
+# Default enrichment for the environment content data (see
+# lib/environment-content-data.bash). The content data lists every resource in
+# a run's manifest set by kind, API group, name and path. For the kinds here it
+# also records the facts below. This file filters nothing: a kind that is not
+# listed is still recorded, just with no more than that.
+#
+# One fact per line, three columns separated by spaces:
+#
+#   <apiGroup>/<Kind>   <field>   <path in the manifest>
+#
+# A kind in the core group has no group and no slash (Service). A path is
+# dot-separated keys from the top of the manifest. A path that finds nothing
+# leaves the field out, and is never an error.
+#
+# Fields, and what each puts in the content data:
+#
+#   replicas, minReplicas, maxReplicas, ttlSecondsAfterFinished
+#                        The whole number at the path.
+#   schedule             The string at the path.
+#   suspend              The true or false at the path.
+#   podSpec              The path is to a pod spec. Gives containers and
+#                        initContainers: each one's name and image, and its
+#                        requests and limits when it sets them.
+#   container:<name>     The path is to the block of one container, for a
+#                        resource that describes a single container and not a
+#                        pod. Adds to containers an entry called <name>, with
+#                        the block's image, requests and limits.
+#   scaleTarget          The path is to a reference with name, and maybe kind
+#                        and apiVersion. Gives the name, and the kind and API
+#                        group when the manifest states the kind.
+#   workloadRef          As scaleTarget, for a reference that always has a
+#                        kind.
+#   creates:<apiGroup>/<Kind>
+#                        The path is to a name the manifest gives something the
+#                        cluster will create for this resource. When it is set,
+#                        creates gains an entry of that kind, group and name.
+#                        What the cluster names by itself cannot be declared
+#                        and is not listed.
+#
+# The field names are a fixed vocabulary: the content data schema
+# (src/schemas/environment-content-data) accepts these and no others, so a new
+# one needs a new schema version before it can be used here.
+#
+# Immutable once published: changes ship as a new <name>-<version>.txt and
+# bad versions are removed, so a pinned version always means the same bytes.
+
+# Workloads
+apps/Deployment                      replicas                 .spec.replicas
+apps/Deployment                      podSpec                  .spec.template.spec
+apps/StatefulSet                     replicas                 .spec.replicas
+apps/StatefulSet                     podSpec                  .spec.template.spec
+apps/DaemonSet                       podSpec                  .spec.template.spec
+batch/Job                            podSpec                  .spec.template.spec
+batch/Job                            ttlSecondsAfterFinished  .spec.ttlSecondsAfterFinished
+batch/CronJob                        podSpec                  .spec.jobTemplate.spec.template.spec
+batch/CronJob                        schedule                 .spec.schedule
+batch/CronJob                        suspend                  .spec.suspend
+batch/CronJob                        ttlSecondsAfterFinished  .spec.jobTemplate.spec.ttlSecondsAfterFinished
+
+# Argo Rollouts (checked against the v1.11.0 CRD, version v1alpha1). A Rollout
+# with a workloadRef has no pod template of its own.
+argoproj.io/Rollout                  replicas                 .spec.replicas
+argoproj.io/Rollout                  podSpec                  .spec.template.spec
+argoproj.io/Rollout                  workloadRef              .spec.workloadRef
+
+# Scaling
+autoscaling/HorizontalPodAutoscaler  minReplicas              .spec.minReplicas
+autoscaling/HorizontalPodAutoscaler  maxReplicas              .spec.maxReplicas
+autoscaling/HorizontalPodAutoscaler  scaleTarget              .spec.scaleTargetRef
+
+# KEDA (checked against the v2.21.1 CRD, version v1alpha1). Its target may
+# leave the kind to KEDA's default.
+keda.sh/ScaledObject                 minReplicas              .spec.minReplicaCount
+keda.sh/ScaledObject                 maxReplicas              .spec.maxReplicaCount
+keda.sh/ScaledObject                 scaleTarget              .spec.scaleTargetRef
+
+# Envoy Gateway (checked against its v1alpha1 CRD). An EnvoyProxy makes the
+# cluster create a workload and what goes with it, each under a name the
+# manifest may set. It carries its own scaling limits, and describes its one
+# container, always called envoy, in a block of its own.
+gateway.envoyproxy.io/EnvoyProxy     creates:apps/Deployment                      .spec.provider.kubernetes.envoyDeployment.name
+gateway.envoyproxy.io/EnvoyProxy     creates:apps/DaemonSet                       .spec.provider.kubernetes.envoyDaemonSet.name
+gateway.envoyproxy.io/EnvoyProxy     creates:autoscaling/HorizontalPodAutoscaler  .spec.provider.kubernetes.envoyHpa.name
+gateway.envoyproxy.io/EnvoyProxy     creates:policy/PodDisruptionBudget           .spec.provider.kubernetes.envoyPDB.name
+gateway.envoyproxy.io/EnvoyProxy     creates:Service                              .spec.provider.kubernetes.envoyService.name
+gateway.envoyproxy.io/EnvoyProxy     creates:ServiceAccount                       .spec.provider.kubernetes.envoyServiceAccount.name
+gateway.envoyproxy.io/EnvoyProxy     container:envoy                              .spec.provider.kubernetes.envoyDeployment.container
+gateway.envoyproxy.io/EnvoyProxy     container:envoy                              .spec.provider.kubernetes.envoyDaemonSet.container
+gateway.envoyproxy.io/EnvoyProxy     replicas                 .spec.provider.kubernetes.envoyDeployment.replicas
+gateway.envoyproxy.io/EnvoyProxy     minReplicas              .spec.provider.kubernetes.envoyHpa.minReplicas
+gateway.envoyproxy.io/EnvoyProxy     maxReplicas              .spec.provider.kubernetes.envoyHpa.maxReplicas

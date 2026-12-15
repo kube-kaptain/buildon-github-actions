@@ -421,6 +421,8 @@ EOF
   [ -f "$TEST_DIR/contents/contents-resolved.yaml" ]
   [ ! -s "$TEST_DIR/contents/contents.yaml" ]
   [ ! -s "$TEST_DIR/contents/contents-resolved.yaml" ]
+  [ -f "$TEST_DIR/contents/contents-versions.tsv" ]
+  [ ! -s "$TEST_DIR/contents/contents-versions.tsv" ]
 }
 
 @test "content_resolve_all: missing spec.contents is a no-op" {
@@ -520,6 +522,9 @@ EOF
   [ -f "$TEST_DIR/contents/contracts/beta/contract.yaml" ]
   [ -f "$TEST_DIR/contents/defaults/alpha/Replicas" ]
   [ -f "$TEST_DIR/contents/defaults/beta/Replicas" ]
+
+  # Each one's resolved version, by the dir it is staged under
+  [ "$(cat "$TEST_DIR/contents/contents-versions.tsv")" = "$(printf 'alpha\t1.0\nbeta\t2.0')" ]
 }
 
 @test "content_resolve_all: fails when extracted image is missing a zip" {

@@ -6,9 +6,9 @@
 # workload-aggregate manifest tree (shared by env and run-platform).
 #
 # Steps: yq patches, post-substitution gate, image pull secret references,
-# signoff check, resource checksums (ResourceChecksum.md), content-data
-# ConfigMap (EnvContentData.md). Env and run-platform builds run the same
-# steps; the kind only labels the content data.
+# signoff check, resource checksums (ResourceChecksum.md), content data
+# (lib/environment-content-data.bash). Env and run-platform builds run the
+# same steps; the kind only labels the content data.
 #
 # Order rationale:
 #   - patches before the gate: a patch can inject a token; later steps cannot.
@@ -19,8 +19,9 @@
 #     encrypted value; the gate reports all missing ones at once.
 #   - signoff before checksum: signoffs hash pre-suffix bytes, and the strip
 #     expression keeps metadata.name, so renaming would invalidate them.
-#   - content-data last: it lists post-checksum names, so it is found by label
-#     and not itself checksummed.
+#   - content data last, over the staged final set: it lists exactly what
+#     ships, under post-checksum names. Its parts are then named by the same
+#     checksum mechanism, over its own files alone.
 #
 # Inputs (env):
 #   PROJECT_NAME                       - Required; run name (run-* / run-platform-*)
@@ -56,6 +57,13 @@
 #   MANIFESTS_CHECKSUM_ORDER_FILE      - Versioned file name of the ordered-kinds
 #                                        list in src/data/resource-order/.
 #                                        Default default-1.1.txt. Replaces, not merges.
+#   MANIFESTS_CLUSTER_SCOPED_KINDS_FILE
+#                                      - Versioned file name of the cluster-scoped
+#                                        kind list in src/data/cluster-scoped-kinds/,
+#                                        which the content data marks resources by.
+#                                        Default default-1.1.txt.
+#   SCHEMA_VALIDATION_COMMAND          - Schema validator plugin from validate-tooling;
+#                                        validates the content data documents
 #
 # Outputs (env + GITHUB_OUTPUT):
 #   ENVIRONMENT_WORKLOAD_CONTENTS_SUB_PATH - manifests-final. Each stage gets its own
@@ -80,6 +88,8 @@ source "${SCRIPT_DIR}/../defaults/output-sub-path.bash"
 source "${SCRIPT_DIR}/../defaults/tokens.bash"
 # shellcheck source=src/scripts/defaults/environments.bash
 source "${SCRIPT_DIR}/../defaults/environments.bash"
+# shellcheck source=src/scripts/defaults/schema-validation.bash
+source "${SCRIPT_DIR}/../defaults/schema-validation.bash"
 # shellcheck source=src/scripts/lib/sensitive-resource-signoff.bash
 source "${SCRIPT_DIR}/../lib/sensitive-resource-signoff.bash"
 # shellcheck source=src/scripts/lib/manifest-file-kinds.bash
@@ -98,8 +108,8 @@ source "${SCRIPT_DIR}/../lib/env-deploy-base-image-compose.bash"
 source "${SCRIPT_DIR}/../lib/secret-encryption-types.bash"
 # shellcheck source=src/scripts/lib/resource-checksum.bash
 source "${SCRIPT_DIR}/../lib/resource-checksum.bash"
-# shellcheck source=src/scripts/lib/env-content-scan.bash
-source "${SCRIPT_DIR}/../lib/env-content-scan.bash"
+# shellcheck source=src/scripts/lib/environment-content-data.bash
+source "${SCRIPT_DIR}/../lib/environment-content-data.bash"
 # shellcheck source=src/scripts/lib/image-pull-secrets.bash
 source "${SCRIPT_DIR}/../lib/image-pull-secrets.bash"
 
@@ -134,10 +144,25 @@ MODIFIER_SANDBOX_DIR="${STAGE_BASE}/manifests-modifier-working"
 
 # The input tree stays untouched so provenance can show each stage's changes.
 WORKING_TREE="${MANIFESTS_CHECKSUMMED_DIR}"
+# Kept under a name of its own: the variable it came in is exported again as
+# the final dir once that is staged.
+MANIFESTS_INPUT_DIR="${ENVIRONMENT_WORKLOAD_CONTENTS_SUB_PATH}"
 
-CONTENT_DATA_FILENAME="kaptain-environment-content-data.yaml"
-CONTENT_DATA_CM_NAME="kaptain-environment-content-data"
-CONTENT_DATA_ROLE_LITERAL="kaptain-environment-content-data"
+# The content data: the schemas its documents are written to, at the pinned
+# version, and the enrichment file. The enrichment file is not yet a KaptainPM
+# field, so it is an internal switch read here.
+CONTENT_DATA_SCHEMAS_DIR="${SCRIPT_DIR}/../../schemas/environment-content-data"
+CONTENT_DATA_KINDS_PATH="${SCRIPT_DIR}/../../data/content-data-kinds/${MANIFESTS_CONTENT_DATA_KINDS_FILE:-default-1.1.txt}"
+CLUSTER_SCOPED_KINDS_PATH="${SCRIPT_DIR}/../../data/cluster-scoped-kinds/${MANIFESTS_CLUSTER_SCOPED_KINDS_FILE}"
+
+# What the build puts at the top of the tree after this step reads it. It is
+# listed all the same: its name is known now, and is owned by
+# main/kubernetes-lineage-data-generate.
+RUN_LINEAGE_DATA_FILENAME="kaptain-environment-lineage-data.yaml"
+RUN_LINEAGE_DATA_NAME="${PROJECT_NAME}-env-lineage-data"
+# The dir the generated image pull Secrets land in, owned by
+# main/kubernetes-run-substitute
+IMAGE_PULL_SECRETS_DIRNAME="kaptain-image-pull-secrets"
 
 step_signoff_check() {
   log ""
@@ -302,49 +327,201 @@ step_resource_checksum() {
       "${RESOURCE_CHECKSUM_TOTAL_REFS} reference(s) updated across ${RESOURCE_CHECKSUM_TOTAL_REF_FILES} file(s)"
 }
 
-# Built inline, not via a token generator: names are concrete by now and a
-# runtime consumer mounts the CM by literal name or label.
-emit_content_data_configmap() {
-  local content_data_file="$1"
-  local cm_out="$2"
+# What each top-level dir of the final set is, as the JSON the content data
+# takes: {"<dir>": {"kind": ..., "version": ...}}. First match wins:
+#   1. The build's own dirs, known by name: a run-platform's own deployer set
+#      is an app at the run's version, the image pull Secrets are a bundle,
+#      and so is the content data's own dir. That one is not in the tree yet
+#      when this is read, and is given all the same.
+#   2. The contract the child was published with.
+#   3. The name: a product has product at the start or the end of its, and a
+#      run-* is a child environment's deployer set, an app.
+#   4. A set: a dir of manifests and nothing says what sort.
+# A child's version is the one this build resolved for it.
+#
+# Usage: content_data_top_level_units <tree> <out-json>
+content_data_top_level_units() {
+  local tree="$1"
+  local out_json="$2"
+  local contracts_dir="${OUTPUT_SUB_PATH}/contents/contracts"
+  local versions_file="${OUTPUT_SUB_PATH}/contents/contents-versions.tsv"
 
-  local indented
-  indented=$(sed 's/^/    /' "${content_data_file}")
+  local dir name kind version contract_kind
+  : > "${out_json}.tsv"
+  while IFS= read -r dir; do
+    [[ -z "${dir}" ]] && continue
+    name="${dir##*/}"
+    kind=""
+    version=""
+    if [[ "${RUN_BUILD_KIND}" == "run-platform" && "${name}" == "${PROJECT_NAME}" ]]; then
+      kind="app"
+      version="${VERSION}"
+    elif [[ "${name}" == "${IMAGE_PULL_SECRETS_DIRNAME}" ]]; then
+      kind="bundle"
+    else
+      if [[ -f "${contracts_dir}/${name}/contract.yaml" ]]; then
+        contract_kind=$(yq -r '.kind // ""' "${contracts_dir}/${name}/contract.yaml")
+        case "${contract_kind}" in
+          kubernetes-product-*) kind="product" ;;
+          kubernetes-app-*|kubernetes-run-*) kind="app" ;;
+          kubernetes-bundle*) kind="bundle" ;;
+        esac
+      fi
+      if [[ -z "${kind}" ]]; then
+        case "${name}" in
+          product-*|*-product) kind="product" ;;
+          run-*) kind="app" ;;
+          *) kind="set" ;;
+        esac
+      fi
+      if [[ "${kind}" != "set" && -f "${versions_file}" ]]; then
+        version=$(awk -F'\t' -v wanted="${name}" '$1 == wanted { print $2; exit }' "${versions_file}")
+      fi
+    fi
+    printf '%s\t%s\t%s\n' "${name}" "${kind}" "${version}" >> "${out_json}.tsv"
+  done < <(find "${tree}" -mindepth 1 -maxdepth 1 -type d | LC_ALL=C sort)
+  printf '%s\tbundle\t\n' "${ENVIRONMENT_CONTENT_DATA_DIRNAME}" >> "${out_json}.tsv"
 
-  {
-    printf 'apiVersion: v1\n'
-    printf 'kind: ConfigMap\n'
-    printf 'metadata:\n'
-    printf '  name: %s\n' "${CONTENT_DATA_CM_NAME}"
-    printf '  namespace: %s\n' "${PROJECT_NAME}"
-    printf '  labels:\n'
-    printf '    kaptain.org/role: %s\n' "${CONTENT_DATA_ROLE_LITERAL}"
-    printf '    kaptain.org/run-kind: %s\n' "${RUN_BUILD_KIND}"
-    printf '    kaptain.org/run-name: %s\n' "${PROJECT_NAME}"
-    printf 'data:\n'
-    printf '  content-data.yaml: |\n'
-    printf '%s\n' "${indented}"
-  } > "${cm_out}"
+  jq -R -n '
+    [ inputs | split("\t")
+      | { key: .[0], value: { kind: .[1], version: (if (.[2] | length) > 0 then .[2] else null end) } } ]
+    | from_entries' "${out_json}.tsv" > "${out_json}"
 }
 
-step_env_content_data() {
-  log ""
-  log "[6/6] Env content data (post-checksum)..."
+# Validate one content data document, and fail with what the validator said.
+#
+# Usage: content_data_validate <schema-file> <document-file> <what it is>
+content_data_validate() {
+  local schema_file="$1"
+  local document_file="$2"
+  local what="$3"
+  local validation line
+  if ! validation=$("${SCHEMA_VALIDATION_COMMAND}" "${schema_file}" "${document_file}" 2>&1); then
+    log_error "The content data ${what} does not validate against ${schema_file}"
+    while IFS= read -r line; do
+      log_error "  ${line}"
+    done <<< "${validation}"
+    log_error "The document is kept at ${document_file}"
+    return 1
+  fi
+}
 
-  local workspace="${OUTPUT_SUB_PATH}/run-finalise"
+step_content_data() {
+  log ""
+  log "[6/6] Content data (the final set, under post-checksum names)..."
+
+  local schema_version
+  schema_version=$(cat "${CONTENT_DATA_SCHEMAS_DIR}/version")
+  local index_schema="${CONTENT_DATA_SCHEMAS_DIR}/spec-environment-content-data-schema-index-${schema_version}.json"
+  local part_schema="${CONTENT_DATA_SCHEMAS_DIR}/spec-environment-content-data-schema-part-${schema_version}.json"
+  local required
+  for required in "${index_schema}" "${part_schema}" "${CONTENT_DATA_KINDS_PATH}" "${CLUSTER_SCOPED_KINDS_PATH}"; do
+    if [[ ! -f "${required}" ]]; then
+      log_error "Content data needs a file that is not there: ${required}"
+      exit 1
+    fi
+  done
+  log "  Schemas:   src/schemas/environment-content-data/ at ${schema_version}"
+  log "  Enriched:  src/data/content-data-kinds/${CONTENT_DATA_KINDS_PATH##*/}"
+
+  # The record's dir is a reserved name at the top of the set, and so is any
+  # name that starts as it does: a build before the record had a dir wrote its
+  # files there loose. One in the set this step was given came from the
+  # project or a child. One only in a stage dir is this step's own, from an
+  # earlier local run (stage dirs are not emptied between runs), and goes
+  # before the set is read.
+  local reserved reserved_count=0
+  for reserved in "${MANIFESTS_INPUT_DIR}/${ENVIRONMENT_CONTENT_DATA_DIRNAME}"*; do
+    [[ -e "${reserved}" ]] || continue
+    log_error "  ${reserved##*/} is a name reserved for the content data"
+    reserved_count=$((reserved_count + 1))
+  done
+  if [[ "${reserved_count}" -gt 0 ]]; then
+    log_error "${reserved_count} name(s) at the top of the manifest set are reserved"
+    exit 1
+  fi
+  rm -rf "${WORKING_TREE:?}/${ENVIRONMENT_CONTENT_DATA_DIRNAME:?}"* \
+    "${MANIFESTS_FINAL_DIR:?}/${ENVIRONMENT_CONTENT_DATA_DIRNAME:?}"*
+
+  local workspace="${OUTPUT_SUB_PATH}/run-finalise/content-data"
+  rm -rf "${workspace:?}"
   mkdir -p "${workspace}"
 
-  local content_data_file="${workspace}/content-data.yaml"
-  env_content_scan_tree \
-    "${WORKING_TREE}" \
-    "${RUN_BUILD_KIND}" \
-    "${PROJECT_NAME}" \
-    "${VERSION}" \
-    "${content_data_file}"
+  environment_content_data_rules "${CONTENT_DATA_KINDS_PATH}" "${workspace}/rules.json" || exit 1
+  environment_content_data_documents "${MANIFESTS_FINAL_DIR}" "${workspace}" || exit 1
 
-  local target="${WORKING_TREE}/${CONTENT_DATA_FILENAME}"
-  emit_content_data_configmap "${content_data_file}" "${target}"
-  log "  Wrote ${target}"
+  # The index, and the run's lineage ConfigMap that the next steps write
+  jq -n -c --arg path "${ENVIRONMENT_CONTENT_DATA_DIRNAME}/${ENVIRONMENT_CONTENT_DATA_FILENAME}" \
+    --arg name "${ENVIRONMENT_CONTENT_DATA_NAME}" \
+    '{ sourcePath: $path, doc: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: $name } } }' \
+    >> "${workspace}/documents.jsonl"
+  if [[ ! -e "${MANIFESTS_FINAL_DIR}/${RUN_LINEAGE_DATA_FILENAME}" ]]; then
+    jq -n -c --arg path "${RUN_LINEAGE_DATA_FILENAME}" --arg name "${RUN_LINEAGE_DATA_NAME}" \
+      '{ sourcePath: $path, doc: { apiVersion: "v1", kind: "ConfigMap", metadata: { name: $name } } }' \
+      >> "${workspace}/documents.jsonl"
+  fi
+
+  content_data_top_level_units "${MANIFESTS_FINAL_DIR}" "${workspace}/top-level-units.json"
+  environment_content_data_units "${workspace}" "${workspace}/rules.json" "${workspace}/top-level-units.json" \
+    "${CLUSTER_SCOPED_KINDS_PATH}" "${workspace}/units.json" || exit 1
+
+  # Internal switch, for tests: a real part is as big as a ConfigMap allows
+  local part_max_bytes="${CONTENT_DATA_PART_MAX_BYTES:-${ENVIRONMENT_CONTENT_DATA_PART_MAX_BYTES_DEFAULT}}"
+  local part_prefix="${workspace}/part-"
+  environment_content_data_pack "${workspace}/units.json" \
+    "kaptain.org/environment-content-data-part/${schema_version}" "${part_max_bytes}" "${part_prefix}" || exit 1
+  local part_count="${ENVIRONMENT_CONTENT_DATA_PART_COUNT}"
+
+  local number
+  for ((number = 1; number <= part_count; number++)); do
+    content_data_validate "${part_schema}" "${part_prefix}${number}.yaml" "part ${number}" || exit 1
+  done
+
+  # A Secret still under its checksum marker gets its name at deploy, and the
+  # deploy writes that name over the marker wherever it is, the part that
+  # lists the Secret included. A part cannot be named for content that is not
+  # final, so the parts are then left for the deploy to name as well.
+  local waiting_secrets name_parts="true"
+  waiting_secrets=$(jq '[ .children[] | (.resources // [])[], ((.children // [])[] | .resources[])
+                         | select(.kind == "Secret" and (has("apiGroup") | not)
+                                  and (.name | endswith("-secret-checksum"))) ] | length' "${workspace}/units.json")
+  if [[ "${waiting_secrets}" -gt 0 ]]; then
+    name_parts="false"
+  fi
+
+  ENVIRONMENT_CONTENT_DATA_RUN_KIND="${RUN_BUILD_KIND}"
+  ENVIRONMENT_CONTENT_DATA_RUN_NAME="${PROJECT_NAME}"
+  ENVIRONMENT_CONTENT_DATA_RUN_VERSION="${VERSION}"
+  ENVIRONMENT_CONTENT_DATA_SCHEMA_VERSION="${schema_version}"
+  log ""
+  environment_content_data_configmaps "${MANIFESTS_FINAL_DIR}" "${part_prefix}" "${part_count}" \
+    "${workspace}/configmaps" "${CHECKSUM_ORDER_PATH}" "${name_parts}" || exit 1
+
+  # The index is validated as it ships, with the names the parts were given.
+  # Where the deploy is to name them the schema is given a stand-in for each
+  # marker: it wants a part's name, and there is none yet.
+  yq -r ".data.\"${ENVIRONMENT_CONTENT_DATA_KEY}\"" \
+    "${MANIFESTS_FINAL_DIR}/${ENVIRONMENT_CONTENT_DATA_DIRNAME}/${ENVIRONMENT_CONTENT_DATA_FILENAME}" \
+    > "${workspace}/index.yaml"
+  if [[ "${name_parts}" == "true" ]]; then
+    content_data_validate "${index_schema}" "${workspace}/index.yaml" "index" || exit 1
+  else
+    sed 's/-configmap-checksum$/-aaaaa/' "${workspace}/index.yaml" > "${workspace}/index-with-stand-in-names.yaml"
+    content_data_validate "${index_schema}" "${workspace}/index-with-stand-in-names.yaml" "index" || exit 1
+  fi
+
+  local unit_count resource_count part_name
+  unit_count=$(jq '.children | length' "${workspace}/units.json")
+  resource_count=$(jq '[.children[] | (.resources // [])[], ((.children // [])[] | .resources[])] | length' "${workspace}/units.json")
+  if [[ "${name_parts}" == "true" ]]; then
+    log "  ${resource_count} resource(s) in ${unit_count} unit(s), in ${part_count} part(s):"
+  else
+    log "  ${waiting_secrets} Secret(s) get their checksum names at deploy, so the deploy names the parts too."
+    log "  ${resource_count} resource(s) in ${unit_count} unit(s), in ${part_count} part(s) still to be named:"
+  fi
+  while IFS= read -r part_name; do
+    log "    ${part_name}"
+  done < <(yq -r '.parts[]' "${workspace}/index.yaml")
 }
 
 # Before signoff, so signoffs cover patched content, and before checksums, so a
@@ -558,8 +735,8 @@ main() {
   step_stage_for_checksum
   step_signoff_check
   step_resource_checksum
-  step_env_content_data
   step_stage_final
+  step_content_data
 
   log ""
   log "=== Run Finalise Complete ==="

@@ -33,6 +33,9 @@ setup() {
   cd "${TEST_DIR}"
 }
 
+# A manifest in the final set has to be a resource, with a kind and a name:
+# the content data step lists every one and refuses a file it cannot. The
+# fixtures of tests that reach that step end with both.
 write_manifest() {
   local name="${1}"
   cat > "${SUBSTITUTED}/${name}"
@@ -64,6 +67,9 @@ EOF
 @test "run-finalise: a fully resolved tree passes the gate" {
   write_manifest plain.yaml << 'EOF'
 resolved: yes
+kind: ConfigMap
+metadata:
+  name: plain
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -83,6 +89,9 @@ EOF
   printf '%s' 'ciphertext' > src/secrets/SomeSecret.age
   write_manifest thing.template.yaml << 'EOF'
 secret: ${SomeSecret}
+kind: Secret
+metadata:
+  name: thing
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -92,6 +101,9 @@ EOF
 @test "run-finalise: an unmarked tree writes no ignores file" {
   write_manifest plain.yaml << 'EOF'
 nothing: here
+kind: ConfigMap
+metadata:
+  name: plain
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -105,6 +117,9 @@ EOF
 @test "run-finalise: bare IgnoreUnresolved suppresses every token on its line" {
   write_manifest plain.yaml << 'EOF'
 expected: ${RuntimeThing}-${AlsoRuntime} # IgnoreUnresolved
+kind: ConfigMap
+metadata:
+  name: plain
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -126,6 +141,9 @@ EOF
   write_manifest plain.yaml << 'EOF'
 above: ${OneRt}
 # IgnoreUnresolvedAbove
+kind: ConfigMap
+metadata:
+  name: plain
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -136,6 +154,9 @@ EOF
   write_manifest plain.yaml << 'EOF'
 # IgnoreUnresolvedBelow: ${FourRt}
 below: ${FourRt}
+kind: ConfigMap
+metadata:
+  name: plain
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -158,6 +179,9 @@ EOF
 @test "run-finalise: records exemptions in the ignores audit file" {
   write_manifest plain.yaml << 'EOF'
 expected: ${RuntimeThing} # IgnoreUnresolved
+kind: ConfigMap
+metadata:
+  name: plain
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -251,6 +275,9 @@ EOF
 @test "run-finalise: a marker in a secret template covers legitimate token-shaped content" {
   write_manifest thing.template.yaml << 'EOF'
 script: echo ${HOME} # IgnoreUnresolved
+kind: Secret
+metadata:
+  name: thing
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -304,6 +331,9 @@ EOF
   printf '%s' 'ciphertext' > src/secrets/Vendor/DbPassword.sha256.aes256.10k
   write_manifest thing.template.yaml << 'EOF'
 secret: ${Vendor/DbPassword}
+kind: Secret
+metadata:
+  name: thing
 EOF
   run "$SCRIPT"
   [ "$status" -eq 0 ]
@@ -638,27 +668,6 @@ EOF
   [ "$status" -ne 0 ]
   assert_output_contains "configmap.yaml: 'Bad.App-configmap-checksum' is not a valid Kubernetes name"
   assert_output_not_contains "app-secret-checksum ->"
-}
-
-@test "run-finalise: run-platform: the content data carries the short run kind" {
-  export BUILD_KIND="kubernetes-run-platform-meta-environment"
-  write_manifest plain.yaml << 'EOF'
-resolved: yes
-EOF
-  run "$SCRIPT"
-  [ "$status" -eq 0 ]
-  local cm=kaptain-out/run-environment/manifests-final/kaptain-environment-content-data.yaml
-  [ "$(yq '.metadata.labels."kaptain.org/run-kind"' "${cm}")" = "run-platform" ]
-}
-
-@test "run-finalise: an environment's content data carries the short run kind" {
-  write_manifest plain.yaml << 'EOF'
-resolved: yes
-EOF
-  run "$SCRIPT"
-  [ "$status" -eq 0 ]
-  local cm=kaptain-out/run-environment/manifests-final/kaptain-environment-content-data.yaml
-  [ "$(yq '.metadata.labels."kaptain.org/run-kind"' "${cm}")" = "environment" ]
 }
 
 teardown() {
