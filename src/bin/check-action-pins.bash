@@ -7,7 +7,10 @@
 # An external action is pinned by commit, with the release that commit came
 # from in a trailing comment:
 #
-#   uses: actions/checkout@<40 hex sha>  # v5.1.0
+#   uses: actions/checkout@<commit id>  # v1.2.3
+#
+# A commit id is 40 hex characters from a SHA-1 repository and 64 from a
+# SHA-256 one. Both count as a pin.
 #
 # The sha is what runs. The comment is what people and update tooling read, and
 # nothing on GitHub's side compares the two, so a bumped sha under a stale
@@ -29,8 +32,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
-pinned_uses='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*[^[:space:]@]+@[0-9a-f]{40}([[:space:]]|$)'
-parse_pin='uses:[[:space:]]*([^[:space:]@]+)@([0-9a-f]{40})[[:space:]]*(#[[:space:]]*([^[:space:]]+))?'
+pinned_uses='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*[^[:space:]@]+@([0-9a-f]{64}|[0-9a-f]{40})([[:space:]]|$)'
+parse_pin='uses:[[:space:]]*([^[:space:]@]+)@([0-9a-f]{64}|[0-9a-f]{40})[[:space:]]*(#[[:space:]]*([^[:space:]]+))?'
 
 files=("$@")
 if [[ ${#files[@]} -eq 0 ]]; then

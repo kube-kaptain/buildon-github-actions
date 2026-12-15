@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    uses: kube-kaptain/buildon-github-actions/.github/workflows/docker-build-dockerfile.yaml@1.3.1
+    uses: kube-kaptain/buildon-github-actions/.github/workflows/docker-build-dockerfile.yaml@1.3.2
     permissions:
       contents: write
       packages: write
@@ -19,5 +19,7 @@ jobs:
       id-token: write
     secrets:
       docker-registry-logins-secrets: |
-        ECR_USER_EAST=${{ secrets.ECR_USER_EAST }}
-        ECR_TOKEN_EAST=${{ secrets.ECR_TOKEN_EAST }}
+        {
+          "ECR_USER_EAST": ${{ toJSON(secrets.ECR_USER_EAST) }},
+          "ECR_TOKEN_EAST": ${{ toJSON(secrets.ECR_TOKEN_EAST) }}
+        }

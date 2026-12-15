@@ -76,12 +76,16 @@ SUBSTITUTED_PRODUCT_DIR="${MANIFESTS_SUBSTITUTED_SUB_PATH}/${PROJECT_NAME}"
 # carry the reserved filename and the kaptain.org/role label value; KIND_FAMILY
 # is product|app|bundle|env|rp and gates per-kind label emission and assembly
 # choices.
+# LINEAGE_NAME_SUFFIX follows the project name in the CM's metadata.name. The
+# env and rp records take their own: a run build also emits its inner app's
+# CM under the same project name, and the two must not share a name.
 # Working dirs (LINEAGE_DATA_DIR, GENERATED_CONFIGMAP_BASE, SCRATCH_DIR) are
 # computed in main() after dispatch_kind because they may be namespaced under
 # ENV_BUILD_SECTION for env/rp builds where the same OUTPUT_SUB_PATH hosts two
 # lineage runs back-to-back.
 LINEAGE_FILENAME=""
 LINEAGE_ROLE=""
+LINEAGE_NAME_SUFFIX="lineage-data"
 KIND_FAMILY=""
 LINEAGE_DATA_DIR=""
 GENERATED_CONFIGMAP_BASE=""
@@ -133,6 +137,7 @@ dispatch_kind() {
           KIND_FAMILY="env"
           LINEAGE_FILENAME="kaptain-environment-lineage-data.yaml"
           LINEAGE_ROLE="kaptain-environment-lineage-data"
+          LINEAGE_NAME_SUFFIX="env-lineage-data"
           # kubernetes-run-substitute exports run-scoped names so the user's
           # config vars are not overwritten; map them onto the stock names.
           SUBSTITUTED_PRODUCT_DIR="${ENVIRONMENT_WORKLOAD_CONTENTS_SUB_PATH:?ENVIRONMENT_WORKLOAD_CONTENTS_SUB_PATH is required for the env record section}"
@@ -159,6 +164,7 @@ dispatch_kind() {
           KIND_FAMILY="rp"
           LINEAGE_FILENAME="kaptain-environment-lineage-data.yaml"
           LINEAGE_ROLE="kaptain-environment-lineage-data"
+          LINEAGE_NAME_SUFFIX="env-lineage-data"
           SUBSTITUTED_PRODUCT_DIR="${ENVIRONMENT_WORKLOAD_CONTENTS_SUB_PATH:?ENVIRONMENT_WORKLOAD_CONTENTS_SUB_PATH is required for the rp record section}"
           MANIFESTS_CONFIG_SUB_PATH="${ENVIRONMENT_WORKLOAD_CONTENTS_CONFIG_SUB_PATH:?ENVIRONMENT_WORKLOAD_CONTENTS_CONFIG_SUB_PATH is required for the rp record section}"
           ;;
@@ -204,9 +210,9 @@ assert_no_squat() {
 # Each yaml file may contain multiple documents; emit one entry per non-null
 # document with both kind and metadata.name. Sort by (path, kind, name) under
 # LC_ALL=C for deterministic, locale-independent order. Append the lineage data
-# CM's self-reference last using the project-name token plus the -lineage-data
+# CM's self-reference last using the project-name token plus the kind's name
 # suffix so the sub-round substitute resolves it to the CM's actual
-# metadata.name (which is ${ProjectName}-lineage-data).
+# metadata.name (which is ${ProjectName}-${LINEAGE_NAME_SUFFIX}).
 # Line-oriented kind/name reader for manifests yq cannot parse. Bundles ship
 # partially substituted manifests, and a token inside a flow sequence or flow
 # mapping is not valid YAML. Only a column-0 kind: and a two-space name: inside
@@ -385,7 +391,9 @@ main() {
   if [[ -n "${ENV_BUILD_SECTION}" ]]; then
     aggregate_base="${aggregate_base}/${ENV_BUILD_SECTION}"
   fi
-  LINEAGE_DATA_DIR="${aggregate_base}/keys-for-lineage-data"
+  # generate-kubernetes-configmap reads its keys from <sub-path>-<name suffix>,
+  # so the dir carries the suffix.
+  LINEAGE_DATA_DIR="${aggregate_base}/keys-for-${LINEAGE_NAME_SUFFIX}"
   GENERATED_CONFIGMAP_BASE="${aggregate_base}/generated-configmap"
   # Scratch dir must be a peer of LINEAGE_DATA_DIR (not a child) because
   # generate-kubernetes-configmap turns every file inside LINEAGE_DATA_DIR into
@@ -434,7 +442,7 @@ main() {
     "${SUBSTITUTED_PRODUCT_DIR}" \
     "${LINEAGE_DATA_DIR}/resources.yaml" \
     "${LINEAGE_FILENAME}" \
-    "${project_name_token}-lineage-data"
+    "${project_name_token}-${LINEAGE_NAME_SUFFIX}"
 
   local f
   for f in "${LINEAGE_DATA_DIR}"/*; do
@@ -573,8 +581,8 @@ main() {
   TOKEN_DELIMITER_STYLE="${TOKEN_DELIMITER_STYLE}" \
   TOKEN_NAME_STYLE="${TOKEN_NAME_STYLE}" \
   OUTPUT_SUB_PATH="${GENERATED_CONFIGMAP_BASE}" \
-  KUBERNETES_CONFIGMAP_SUB_PATH="${LINEAGE_DATA_DIR%-lineage-data}" \
-  KUBERNETES_CONFIGMAP_NAME_SUFFIX="lineage-data" \
+  KUBERNETES_CONFIGMAP_SUB_PATH="${LINEAGE_DATA_DIR%-"${LINEAGE_NAME_SUFFIX}"}" \
+  KUBERNETES_CONFIGMAP_NAME_SUFFIX="${LINEAGE_NAME_SUFFIX}" \
   KUBERNETES_CONFIGMAP_COMBINED_SUB_PATH="" \
   KUBERNETES_CONFIGMAP_NAME_CHECKSUM_INJECTION="false" \
   KUBERNETES_CONFIGMAP_ADDITIONAL_LABELS="${additional_labels}" \
@@ -583,7 +591,7 @@ main() {
   BUILD_PLATFORM="${BUILD_PLATFORM:-}" \
   "${SCRIPT_DIR}/../generators/generate-kubernetes-configmap"
 
-  local generated_configmap="${GENERATED_CONFIGMAP_BASE}/manifests/combined/configmap-lineage-data.yaml"
+  local generated_configmap="${GENERATED_CONFIGMAP_BASE}/manifests/combined/configmap-${LINEAGE_NAME_SUFFIX}.yaml"
   if [[ ! -f "${generated_configmap}" ]]; then
     log_error "Lineage data ConfigMap not produced at expected path: ${generated_configmap}"
     exit 1

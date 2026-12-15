@@ -2,7 +2,7 @@
 # Copyright (c) 2025-2026 Kaptain contributors (Fred Cooke)
 
 name: 'Kubernetes Run Finalise'
-description: 'Post-substitution finalisation of the run''s workload aggregate: yq patches, post-substitution gate (unresolved tokens, secret coverage), sensitive-resource signoff gate, resource checksum pass, env-content-data ConfigMap emit'
+description: 'Post-substitution finalisation of the run''s workload aggregate: yq patches, post-substitution gate (unresolved tokens, secret coverage), sensitive-resource signoff gate, resource checksum pass, content data (the record of what is in the final set, validated against its schemas)'
 
 inputs:
   # Action-specific inputs
@@ -22,6 +22,7 @@ inputs:
   # INJECT-INPUT: output-sub-path
   # INJECT-INPUT: token-substitution
   # INJECT-INPUT: image-build-command
+  # INJECT-INPUT: schema-validation-command
   # INJECT-INPUT: run-environment-settings
   # INJECT-INPUT: run-finalise-settings
 
@@ -56,7 +57,9 @@ runs:
         RESOURCE_CHECKSUM_LENGTH: ${{ inputs.checksum-length }}
         MANIFESTS_CHECKSUM_ORDER_FILE: ${{ inputs.checksum-order-file }}
         ENV_CHECKSUM_SECRETS_TIMING: ${{ inputs.checksum-secrets-timing }}
+        MANIFESTS_CLUSTER_SCOPED_KINDS_FILE: ${{ inputs.cluster-scoped-kinds-file }}
         IMAGE_BUILD_COMMAND: ${{ inputs.image-build-command }}
+        SCHEMA_VALIDATION_COMMAND: ${{ inputs.schema-validation-command }}
         ENV_ENVIRONMENT_DEPLOY_BASE_IMAGE_REGISTRY: ${{ inputs.env-deploy-base-image-registry }}
         ENV_ENVIRONMENT_DEPLOY_BASE_IMAGE_INCLUDE_NAMESPACE: ${{ inputs.env-deploy-base-image-include-namespace }}
         ENV_ENVIRONMENT_DEPLOY_BASE_IMAGE_NAMESPACE: ${{ inputs.env-deploy-base-image-namespace }}

@@ -129,10 +129,12 @@ create_rcd_repo() {
 
   local yaml_file="$TEST_REPO/target/release-change-data/release-change-data.yaml"
 
-  # Check commit structure
+  # Check commit structure. The one commit in range is HEAD, and ids are
+  # compared with git's own answer, not a length: SHA-1 ids are 40 long and
+  # SHA-256 ids are 64.
   local hash
   hash=$(yq '.change.commits[0].hash' "$yaml_file")
-  [ ${#hash} -eq 40 ]
+  [ "$hash" = "$(git rev-parse HEAD)" ]
 
   local abbrev
   abbrev=$(yq '.change.commits[0].abbreviated-hash' "$yaml_file")
@@ -140,7 +142,7 @@ create_rcd_repo() {
 
   local tree
   tree=$(yq '.change.commits[0].tree' "$yaml_file")
-  [ ${#tree} -eq 40 ]
+  [ "$tree" = "$(git rev-parse 'HEAD^{tree}')" ]
 
   local author_name
   author_name=$(yq '.change.commits[0].author.name' "$yaml_file")
@@ -362,7 +364,7 @@ create_rcd_repo() {
   [ "$merge_parents_len" = "2" ]
 }
 
-@test "git-sha1 matches HEAD" {
+@test "git-hash matches HEAD" {
   create_rcd_repo
 
   local head_sha
@@ -374,7 +376,7 @@ create_rcd_repo() {
   local yaml_file="$TEST_REPO/target/release-change-data/release-change-data.yaml"
 
   local yaml_sha
-  yaml_sha=$(yq '.change.git-sha1' "$yaml_file")
+  yaml_sha=$(yq '.change.git-hash' "$yaml_file")
   [ "$yaml_sha" = "$head_sha" ]
 }
 
@@ -464,7 +466,7 @@ create_rcd_repo() {
   [ "$sig_verification" = "N" ]
 }
 
-@test "previous-git-sha1 matches previous tag commit" {
+@test "previous-git-hash matches previous tag commit" {
   create_rcd_repo
 
   local prev_sha
@@ -476,7 +478,7 @@ create_rcd_repo() {
   local yaml_file="$TEST_REPO/target/release-change-data/release-change-data.yaml"
 
   local yaml_prev_sha
-  yaml_prev_sha=$(yq '.change.previous-git-sha1' "$yaml_file")
+  yaml_prev_sha=$(yq '.change.previous-git-hash' "$yaml_file")
   [ "$yaml_prev_sha" = "$prev_sha" ]
 }
 

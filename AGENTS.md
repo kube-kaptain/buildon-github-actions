@@ -60,6 +60,12 @@ The repo has three source layers that assemble into two generated layers.
 - `README.md` but only sections marked by comments like `<!-- WORKFLOW-DOCS-START -->`
 - `examples/` but only the workflow version references
 
+### Imported (never hand-edit)
+
+- The files under `src/scripts/` listed in `src/state/KaptainSharedScriptsFiles` come from the `kaptain-shared-scripts` image pinned in `src/config/KaptainSharedScriptsVersion`. `kaptain-deploy-scripts` imports the same files the same way.
+- `.github/bin/resolve-shared-scripts-dependency.bash` rewrites them from the image and fails if they differ from what is committed. The full suite runs it first.
+- To change one: change it in `kaptain-shared-scripts`, release, bump the version file here, run the resolve script, and commit what it wrote (the list file included).
+
 ### INJECT markers
 
 | Marker | Used in | Effect |
@@ -131,6 +137,8 @@ bats <specific-file>.bats
   - Any change under `src/scripts/`: also run `.github/bin/check-token-patterns.bash` and `.github/bin/check-schema-validator-calls.bash`.
   - Anything added to `src/scripts/defaults/*.bash`: every `hook-*` script that sources that file must export it (`hook-*.bats` "exports all inputs from sourced defaults"). Defaults files are user inputs only. An internal switch is read with `${VAR:-default}` at its use site, not declared in defaults.
   - Changed a defaults file or `src/scripts/lib/`: run every `src/test/hook-*.bats` as well as the obvious suites.
+- The full suite runs every suite that makes or clones a git repo twice: once on SHA-1 repos and once on SHA-256. A test that touches git must not assume an id is 40 characters. To run one on SHA-256 locally: `GIT_DEFAULT_HASH=sha256 bats <specific-file>.bats`.
+- Fixture bundles come in two sets with the same scenarios: `src/test/fixtures/` (SHA-1) and `src/test/fixtures-sha256/`. `src/test/repo-gen/` makes one set per run, the SHA-256 one when `GIT_DEFAULT_HASH=sha256` is set. A new or changed scenario needs both sets regenerated for that scenario's script.
 
 ## Bugs Found During Implementation
 

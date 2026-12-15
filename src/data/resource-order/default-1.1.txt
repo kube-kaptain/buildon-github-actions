@@ -13,8 +13,8 @@
 # Selected by name via checksumOrderFile (MANIFESTS_CHECKSUM_ORDER_FILE),
 # resolved in this directory. The selected file replaces this list.
 #
-# Secret is absent: with an env-build secrets dir present, checksum_tree
-# hashes Secret templates first, over template bytes plus encrypted values.
+# Secret is absent: with an env-build secrets dir present, the build hashes
+# Secret templates first, over template bytes plus encrypted values.
 
 # === Tier 1: leaves (nothing they reference is in this list) ===
 ConfigMap

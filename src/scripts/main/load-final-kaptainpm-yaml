@@ -499,19 +499,45 @@ MAPPINGS=(
 
 log ""
 found_count=0
+
+# Every mapped field is read in one yq run. A run per field is a few hundred
+# processes, which was nearly all of the time this script took. The values
+# come back in the table's order, one per mapping (null for a missing key),
+# booleans lowercased.
+mapped_paths=()
 for mapping in "${MAPPINGS[@]}"; do
+  mapped_paths+=("${mapping%%:*}")
+done
+mapped_values=()
+while IFS= read -r -d '' value; do
+  mapped_values+=("${value}")
+done < <(kaptainpm_values "${PM_FILE}" "${mapped_paths[@]}")
+
+# Checked before any value is used: one too few or too many and every field
+# after it would be exported under another field's name
+if [[ "${#mapped_values[@]}" -ne "${#MAPPINGS[@]}" ]]; then
+  log_error "Read ${#mapped_values[@]} value(s) for the ${#MAPPINGS[@]} mapped fields of ${PM_FILE}"
+  log_error "yq did not give one value per field: see any error from it above"
+  exit 1
+fi
+
+for ((mapping_index = 0; mapping_index < ${#MAPPINGS[@]}; mapping_index++)); do
+  mapping="${MAPPINGS[mapping_index]}"
   yaml_path="${mapping%%:*}"
   env_var="${mapping##*:}"
+  value="${mapped_values[mapping_index]}"
 
-  # Extract value using yq (returns null for missing keys), booleans lowercased
-  value=$(kaptainpm_value "${PM_FILE}" "${yaml_path}")
+  # Trailing newlines are not part of a value
+  while [[ "${value}" == *$'\n' ]]; do
+    value="${value%$'\n'}"
+  done
 
   # Skip if value is empty, null, or an object/array marker
   if [[ -z "${value}" || "${value}" == "null" || "${value}" == "{}" || "${value}" == "[]" ]]; then
     continue
   fi
 
-  # Suppress output_var stdout — the log line below provides better context
+  # Suppress output_var stdout: the log line below provides better context
   output_var "${env_var}" "${value}" > /dev/null
   log "Field .${yaml_path} = \"${value}\" exported as ${env_var}"
   found_count=$((found_count + 1))

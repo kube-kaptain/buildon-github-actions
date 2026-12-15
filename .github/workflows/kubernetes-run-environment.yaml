@@ -121,7 +121,7 @@ jobs:
       # The credentials are left in place on purpose: git-push-tag and
       # change-source-note-write push with them.
       - name: Checkout  # zizmor: ignore[artipacked]
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
           fetch-tags: true
@@ -1822,7 +1822,9 @@ jobs:
           checksum-length: ${{ steps.kpm.outputs.RESOURCE_CHECKSUM_LENGTH }}
           checksum-order-file: ${{ steps.kpm.outputs.MANIFESTS_CHECKSUM_ORDER_FILE }}
           checksum-secrets-timing: ${{ steps.kpm.outputs.ENV_CHECKSUM_SECRETS_TIMING }}
+          cluster-scoped-kinds-file: ${{ steps.kpm.outputs.MANIFESTS_CLUSTER_SCOPED_KINDS_FILE }}
           image-build-command: ${{ steps.validate-tooling.outputs.IMAGE_BUILD_COMMAND }}
+          schema-validation-command: ${{ steps.validate-tooling.outputs.SCHEMA_VALIDATION_COMMAND }}
           env-deploy-base-image-registry: ${{ steps.kpm.outputs.ENV_ENVIRONMENT_DEPLOY_BASE_IMAGE_REGISTRY }}
           env-deploy-base-image-include-namespace: ${{ steps.kpm.outputs.ENV_ENVIRONMENT_DEPLOY_BASE_IMAGE_INCLUDE_NAMESPACE }}
           env-deploy-base-image-namespace: ${{ steps.kpm.outputs.ENV_ENVIRONMENT_DEPLOY_BASE_IMAGE_NAMESPACE }}

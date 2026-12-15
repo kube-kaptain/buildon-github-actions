@@ -4,6 +4,19 @@
 #
 # common.bash - Shared functions for repo generation scripts
 #
+# There are two sets of fixture bundles, the same scenarios in each:
+#   ../fixtures         SHA-1 repos, what git init makes by default
+#   ../fixtures-sha256  SHA-256 repos
+#
+# A run makes one set and leaves the other alone. Which one follows the
+# object format of the repos, and git init takes that from GIT_DEFAULT_HASH:
+#
+#   gen-tagging-scenarios.bash                          # the SHA-1 set
+#   GIT_DEFAULT_HASH=sha256 gen-tagging-scenarios.bash  # the SHA-256 set
+#
+# Bundles are not reproducible byte for byte (commit times differ), so only
+# regenerate a set when its scenarios change.
+#
 
 set -euo pipefail
 
@@ -35,10 +48,14 @@ create_tag() {
   git tag -m "$message" "$tag" HEAD
 }
 
-# Bundle the repo to fixtures
+# Bundle the repo to fixtures. A SHA-256 repo goes to the SHA-256 set beside
+# the given dir, so the SHA-1 set is never overwritten by one.
 bundle_repo() {
   local name="$1"
   local fixtures_dir="${2:-$(dirname "$0")/../fixtures}"
+  if [[ "$(git rev-parse --show-object-format)" == "sha256" ]]; then
+    fixtures_dir="${fixtures_dir}-sha256"
+  fi
   mkdir -p "$fixtures_dir"
   git bundle create "$fixtures_dir/${name}.bundle" --all
   echo "Created bundle: $fixtures_dir/${name}.bundle"

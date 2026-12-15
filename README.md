@@ -153,7 +153,7 @@ unless the workflow running it lives in this repository.
 | `kubernetes-run-aggregate` | Workload-contents aggregate for env and RP builds (kind from build-kind): resolves spec.contents uniformly, includes the own deploy-manifests set self-referencing, folds local manifests, and ends at the assembled normalised tree |
 | `kubernetes-run-consumption-report` | Generates the run's consumption report - the env analog of a manifests contract: consumed contents, token usage per providing tier, and the deploy-time secret token inventory |
 | `kubernetes-run-deploy-image-validate` | Runs the freshly built deploy image's own validate-environment against the contract baked into it - a separate step after all building so a failure reads "the image is bad" |
-| `kubernetes-run-finalise` | Post-substitution finalisation of the run's workload aggregate: yq patches, post-substitution gate (unresolved tokens, secret coverage), sensitive-resource signoff gate, resource checksum pass, env-content-data ConfigMap emit |
+| `kubernetes-run-finalise` | Post-substitution finalisation of the run's workload aggregate: yq patches, post-substitution gate (unresolved tokens, secret coverage), sensitive-resource signoff gate, resource checksum pass, content data (the record of what is in the final set, validated against its schemas) |
 | `kubernetes-run-image-deploy-manifests-contract-generate` | Generates the deploy-manifests contract (deploy-time tokens with pinned defaults for the RP parent or bootstrap consumer) - the stock contract-generate pinned by its wrapper script |
 | `kubernetes-run-image-deploy-manifests-lineage-data-generate` | Emits the deploy-manifests set's lineage data ConfigMap (the run's inner app record, ENV_BUILD_SECTION=app) - the stock lineage-data-generate pinned by its wrapper script |
 | `kubernetes-run-image-deploy-manifests-package-prepare` | Prepares the deploy-manifests set for packaging - the stock package-prepare pinned at the deploy-manifests block dirs by its wrapper script |
@@ -320,34 +320,31 @@ Configure logins to container registries (Docker Hub, ECR, GCR, ACR, Quay, etc.)
 
 You only need to configure `ghcr.io` explicitly when accessing packages from other organizations.
 
-#### Option A: secrets: inherit (Recommended)
+#### Passing the Secrets
 
-Use [`examples/docker-registry-logins-inherit.yaml`](examples/docker-registry-logins-inherit.yaml)
+`KaptainPM.yaml` names the secrets each login needs (`usernameSecret`,
+`passwordSecret` and so on). The values reach the workflow through one
+secret, `docker-registry-logins-secrets`, which is a JSON object keyed by
+those names:
 
-Simple and secure - all repository secrets are available to the reusable workflow. The workflow looks up secret values by the names you specify in the config.
+```yaml
+jobs:
+  build:
+    uses: kube-kaptain/buildon-github-actions/.github/workflows/docker-build-dockerfile.yaml@v1
+    secrets:
+      docker-registry-logins-secrets: |
+        {
+          "DOCKERHUB_USER": ${{ toJSON(secrets.DOCKERHUB_USER) }},
+          "DOCKERHUB_TOKEN": ${{ toJSON(secrets.DOCKERHUB_TOKEN) }}
+        }
+```
 
-**Pros:**
-- Minimal boilerplate
-- No risk of JSON syntax errors
-- Easy to add new registries
+- Every secret name `KaptainPM.yaml` refers to must be a key in the object.
+- Only what you list is passed to the workflow. `secrets: inherit` does not
+  work here: the workflows read this one secret and nothing else.
 
-**Cons:**
-- All secrets are technically accessible (though only named ones are used)
-
-#### Option B: Explicit JSON
-
-Use [`examples/docker-registry-logins-explicit.yaml`](examples/docker-registry-logins-explicit.yaml)
-
-Verbose but explicit - you list exactly which secrets are passed to the workflow.
-
-**Pros:**
-- Shows exactly what secrets the workflow receives
-- Useful for security audits
-
-**Cons:**
-- More typing
-- JSON syntax errors are easy to make
-- Must update secret list when adding registries
+See [`examples/guides/custom-registry-logins`](examples/guides/custom-registry-logins/)
+for a complete project.
 
 #### Supported Login Types
 

@@ -98,53 +98,63 @@ EOF
   assert_output_contains "Kind mismatch"
 }
 
-@test "succeeds when kind matches BUILD_KIND" {
+# =============================================================================
+# The minimal file
+# =============================================================================
+
+# A file with only its kind, in the stock environment, is one input. Every
+# check that needs nothing more shares this one run: a run costs seconds, and
+# the same input gives the same output however many times it is asked.
+@test "minimal file: kind is checked, defaults apply, nothing optional is exported" {
   write_pm "test-build"
+  unset RELEASE_BRANCH 2>/dev/null || true
   run_script
   [ "${status}" -eq 0 ]
+
+  # The file sets nothing, so nothing is counted as loaded from it
+  assert_output_contains "Loaded 0 value(s) from KaptainPM.yaml"
+
+  # The kind matches BUILD_KIND and is published
   assert_output_contains "Kind matched: test-build"
-}
-
-@test "publishes the checked kind as BUILD_KIND" {
-  write_pm "test-build"
-  run_script
-  [ "${status}" -eq 0 ]
   assert_github_output "BUILD_KIND" "test-build"
-}
 
-# =============================================================================
-# Default-when-absent fields
-# =============================================================================
-
-@test "OUTPUT_SUB_PATH defaults to kaptain-out when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
+  # Defaults for fields the file does not set
   assert_github_output "OUTPUT_SUB_PATH" "kaptain-out"
+  assert_github_output "GITHUB_RELEASE_ENABLED" "true"
+  assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "true"
+  assert_github_output "KUBERNETES_WORKLOAD_TYPE" "deployment"
+  assert_github_output "KUBERNETES_CONFIGMAP_SUB_PATH" "src/configmap"
+  assert_github_output "KUBERNETES_SECRET_TEMPLATE_SUB_PATH" "src/secret.template"
+
+  # No incoming RELEASE_BRANCH and no file config: main
+  assert_github_output "RELEASE_BRANCH" "main"
+
+  # Registry and namespace: the platform defaults are used, and always emitted
+  assert_github_output "DOCKER_TARGET_REGISTRY" "ghcr.io"
+  assert_github_output "DOCKER_TARGET_NAMESPACE" "kube-kaptain"
+
+  # DOCKER_REGISTRY_LOGINS is not exported when absent
+  assert_output_not_contains "DOCKER_REGISTRY_LOGINS"
+
+  # No pending builtin tokens file is a silent no-op
+  [ ! -d "${TEST_DIR}/kaptain-out/builtin-resolved-tokens" ]
 }
 
-@test "OUTPUT_SUB_PATH uses value from yaml when present" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  global:
-    outputSubPath: custom-out
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "OUTPUT_SUB_PATH" "custom-out"
-}
+# =============================================================================
+# Incoming environment against the file
+# =============================================================================
 
-# The fallback comes from defaults/output-sub-path.bash, which is env
-# overridable by design, so a wrapper supplied value is honoured when the yaml
-# is silent - but never over an explicit yaml value.
-@test "OUTPUT_SUB_PATH honours incoming env when yaml absent" {
+# The fallbacks come from the defaults files, which are env overridable by
+# design, so a wrapper supplied value is honoured when the yaml is silent - but
+# never over an explicit yaml value.
+@test "incoming env is honoured when yaml absent: OUTPUT_SUB_PATH and GITHUB_RELEASE_ENABLED" {
   write_pm
   export OUTPUT_SUB_PATH="wrapper-out"
+  export GITHUB_RELEASE_ENABLED="false"
   run_script
   [ "${status}" -eq 0 ]
   assert_github_output "OUTPUT_SUB_PATH" "wrapper-out"
+  assert_github_output "GITHUB_RELEASE_ENABLED" "false"
 }
 
 @test "OUTPUT_SUB_PATH from yaml wins over incoming env" {
@@ -161,39 +171,143 @@ EOF
   assert_github_output "OUTPUT_SUB_PATH" "custom-out"
 }
 
-@test "GITHUB_RELEASE_ENABLED honours incoming env when yaml absent" {
-  write_pm
-  export GITHUB_RELEASE_ENABLED="false"
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "GITHUB_RELEASE_ENABLED" "false"
-}
+# =============================================================================
+# Fields set in the file
+# =============================================================================
 
-@test "GITHUB_RELEASE_ENABLED defaults to true when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "GITHUB_RELEASE_ENABLED" "true"
-}
-
-@test "GITHUB_RELEASE_ENABLED uses string value from yaml when present" {
+# One file that sets many unrelated fields, each read back from its export.
+# The fields do not affect one another, so one run answers for all of them.
+# Where a field takes more than one form, this file has the string form and
+# the next test has the bare one.
+@test "fields in the file: each is exported under its name (string forms)" {
   cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.10
 kind: test-build
 spec:
+  global:
+    release:
+      branch: trunk
+      additionalBranches: main-1.34
+    tokens:
+      delimiterStyle: "@@"
   platform:
     githubActions:
       release:
         enabled: "false"
+        rawFiles: dist/notes-VERSION.md,dist/sums-VERSION.txt
+  main:
+    changeSource:
+      noteEnabled: "false"
+    docker:
+      platform: linux/amd64,linux/arm64
+      targetRegistry: quay.io
+      targetNamespace: my-ns
+      logins:
+        - registry: ghcr.io
+          username: user
+    layer:
+      tokenSubstitution: "false"
+      packagingBaseImage: alpine:3.19
+    environment:
+      imagePullSecrets: DISABLED
+      deployMode: job
+      jobPostDeploySleepAfterSuccess: 5m
+      jobPostDeploySleepAfterFailure: 2d
+      namespace:
+        additionalLabels: 'tier=platform'
+        additionalAnnotations: 'owner=platform-team'
+    generators:
+      workload:
+        type: statefulset
+      namespace:
+        enabled: true
+        name: '${Environment}'
+        combinedSubPath: extra
+        additionalLabels: 'tier=tools'
+        additionalAnnotations: 'owner=platform-team'
+    vendorHelmRendered:
+      moveFiles:
+        - from: a.yaml
+          to: b.yaml
+      sedReplace:
+        - pattern: foo
+          replacement: bar
+          file: test.yaml
+      yqTransform:
+        - expression: ".foo = \"bar\""
+          file: test.yaml
+      imageRetags:
+        - sourceImage: foo:1.0
+          targetImage: bar:1.0
 EOF
+  unset RELEASE_BRANCH 2>/dev/null || true
   run_script
   [ "${status}" -eq 0 ]
+
+  # The count the script logs for this file. It is pinned so a change to how
+  # the fields are read cannot quietly count them differently.
+  assert_output_contains "Loaded 24 value(s) from KaptainPM.yaml"
+
+  # String forms of the two release and change source switches
   assert_github_output "GITHUB_RELEASE_ENABLED" "false"
+  assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "false"
+
+  # Mapping loop: a spot check of fields from different parts of the file
+  assert_github_output "TOKEN_DELIMITER_STYLE" "@@"
+  assert_github_output "GITHUB_RELEASE_RAW_FILES" "dist/notes-VERSION.md,dist/sums-VERSION.txt"
+  assert_github_output "DOCKER_PLATFORM" "linux/amd64,linux/arm64"
+  assert_github_output "LAYER_TOKEN_SUBSTITUTION" "false"
+  assert_github_output "LAYER_PACKAGING_BASE_IMAGE" "alpine:3.19"
+  assert_github_output "KUBERNETES_WORKLOAD_TYPE" "statefulset"
+
+  # spec.main.environment
+  assert_github_output "ENV_IMAGE_PULL_SECRETS" "DISABLED"
+  assert_github_output "ENV_JOB_POST_DEPLOY_SLEEP_AFTER_SUCCESS" "5m"
+  assert_github_output "ENV_JOB_POST_DEPLOY_SLEEP_AFTER_FAILURE" "2d"
+  assert_github_output "ENV_NAMESPACE_ADDITIONAL_LABELS" "tier=platform"
+  assert_github_output "ENV_NAMESPACE_ADDITIONAL_ANNOTATIONS" "owner=platform-team"
+
+  # spec.main.generators.namespace, the name kept as written
+  assert_github_output "KUBERNETES_NAMESPACE_GENERATION_ENABLED" "true"
+  assert_github_output "KUBERNETES_NAMESPACE_NAME" '${Environment}'
+  assert_github_output "KUBERNETES_NAMESPACE_COMBINED_SUB_PATH" "extra"
+  assert_github_output "KUBERNETES_NAMESPACE_ADDITIONAL_LABELS" "tier=tools"
+  assert_github_output "KUBERNETES_NAMESPACE_ADDITIONAL_ANNOTATIONS" "owner=platform-team"
+
+  # Registry and namespace: spec values win over the platform defaults
+  assert_github_output "DOCKER_TARGET_REGISTRY" "quay.io"
+  assert_github_output "DOCKER_TARGET_NAMESPACE" "my-ns"
+
+  # No incoming RELEASE_BRANCH: the file config applies, additional branches too
+  assert_github_output "RELEASE_BRANCH" "trunk"
+  assert_github_output "ADDITIONAL_RELEASE_BRANCHES" "main-1.34"
+
+  # Lists are exported as JSON
+  assert_output_contains "DOCKER_REGISTRY_LOGINS"
+  local value
+  value=$(github_output_value "DOCKER_REGISTRY_LOGINS")
+  [[ -n "${value}" ]] || return 1
+  [[ "${value}" == *"ghcr.io"* ]] || return 1
+  value=$(github_output_value "VENDOR_HELM_RENDERED_MOVE_FILES")
+  [[ -n "${value}" ]] || return 1
+  [[ "${value}" == *"a.yaml"* ]] || return 1
+  value=$(github_output_value "VENDOR_HELM_RENDERED_SED_REPLACE")
+  [[ -n "${value}" ]] || return 1
+  [[ "${value}" == *"foo"* ]] || return 1
+  value=$(github_output_value "VENDOR_HELM_RENDERED_YQ_TRANSFORM")
+  [[ -n "${value}" ]] || return 1
+  value=$(github_output_value "VENDOR_HELM_RENDERED_IMAGE_RETAGS")
+  [[ -n "${value}" ]] || return 1
+  [[ "${value}" == *"foo:1.0"* ]] || return 1
 }
 
-# Read via kaptainpm_bool, not yq's // operator, so an explicit bare boolean
-# false survives instead of being clobbered by the default.
-@test "GITHUB_RELEASE_ENABLED bare boolean false is preserved" {
+# Bare YAML booleans and numbers, where the file above has strings.
+#
+# The two switches are read via kaptainpm_bool, not yq's // operator, so an
+# explicit bare boolean false survives instead of being clobbered by the
+# default. Booleans read through the generic field mappings are lowercased, so
+# an uppercase YAML boolean reaches the generators as true/false.
+@test "fields in the file: bare booleans and numbers keep their value (bare forms)" {
   cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.10
 kind: test-build
@@ -202,440 +316,335 @@ spec:
     githubActions:
       release:
         enabled: false
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "GITHUB_RELEASE_ENABLED" "false"
-}
-
-# Booleans read through the generic field mappings are lowercased, so an
-# uppercase YAML boolean reaches the generators as true/false.
-@test "uppercase YAML boolean through the field mappings is exported lowercase" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
   main:
+    changeSource:
+      noteEnabled: false
+    docker:
+      targetIncludeNamespace: false
+    layer:
+      tokenSubstitution: false
+    environment:
+      deployMode: job
+      jobPostDeploySleepAfterSuccess: 600
+      autoGenerateImagePullSecrets: false
     generators:
       service:
         enabled: TRUE
 EOF
   run_script
   [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_SERVICE_GENERATION_ENABLED" "true"
-}
 
-@test "CHANGE_SOURCE_NOTE_ENABLED defaults to true when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "true"
-}
+  assert_output_contains "Loaded 7 value(s) from KaptainPM.yaml"
 
-@test "CHANGE_SOURCE_NOTE_ENABLED uses string value from yaml when present" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    changeSource:
-      noteEnabled: "false"
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
+  # Bare boolean false is preserved
+  assert_github_output "GITHUB_RELEASE_ENABLED" "false"
   assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "false"
-}
-
-# Read via kaptainpm_bool, not yq's // operator, so an explicit bare boolean
-# false survives instead of being clobbered by the default.
-@test "CHANGE_SOURCE_NOTE_ENABLED bare boolean false is preserved" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    changeSource:
-      noteEnabled: false
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "CHANGE_SOURCE_NOTE_ENABLED" "false"
-}
-
-@test "KUBERNETES_WORKLOAD_TYPE defaults to deployment when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_WORKLOAD_TYPE" "deployment"
-}
-
-@test "KUBERNETES_WORKLOAD_TYPE uses value from yaml when present" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    generators:
-      workload:
-        type: statefulset
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_WORKLOAD_TYPE" "statefulset"
-}
-
-@test "ENV_IMAGE_PULL_SECRETS uses spec.main.environment.imagePullSecrets" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    environment:
-      imagePullSecrets: DISABLED
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "ENV_IMAGE_PULL_SECRETS" "DISABLED"
-}
-
-@test "ENV_JOB_POST_DEPLOY_SLEEP_* use the spec.main.environment job sleeps" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    environment:
-      deployMode: job
-      jobPostDeploySleepAfterSuccess: 5m
-      jobPostDeploySleepAfterFailure: 2d
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "ENV_JOB_POST_DEPLOY_SLEEP_AFTER_SUCCESS" "5m"
-  assert_github_output "ENV_JOB_POST_DEPLOY_SLEEP_AFTER_FAILURE" "2d"
-}
-
-@test "ENV_JOB_POST_DEPLOY_SLEEP_AFTER_SUCCESS takes bare integer seconds" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    environment:
-      deployMode: job
-      jobPostDeploySleepAfterSuccess: 600
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "ENV_JOB_POST_DEPLOY_SLEEP_AFTER_SUCCESS" "600"
-}
-
-@test "ENV_AUTO_GENERATE_IMAGE_PULL_SECRETS takes a bare boolean false" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    environment:
-      autoGenerateImagePullSecrets: false
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
+  assert_github_output "LAYER_TOKEN_SUBSTITUTION" "false"
   assert_github_output "ENV_AUTO_GENERATE_IMAGE_PULL_SECRETS" "false"
+
+  # An uppercase YAML boolean is exported lowercase
+  assert_github_output "KUBERNETES_SERVICE_GENERATION_ENABLED" "true"
+
+  # Bare integer seconds
+  assert_github_output "ENV_JOB_POST_DEPLOY_SLEEP_AFTER_SUCCESS" "600"
+
+  # targetIncludeNamespace=false: namespace emitted empty despite platform default
+  assert_github_output "DOCKER_TARGET_NAMESPACE" ""
+  [[ "$output" == *"targetIncludeNamespace=false"* ]] || return 1
 }
 
-@test "ENV_NAMESPACE_ADDITIONAL_* use spec.main.environment.namespace" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    environment:
-      namespace:
-        additionalLabels: 'tier=platform'
-        additionalAnnotations: 'owner=platform-team'
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "ENV_NAMESPACE_ADDITIONAL_LABELS" "tier=platform"
-  assert_github_output "ENV_NAMESPACE_ADDITIONAL_ANNOTATIONS" "owner=platform-team"
+# =============================================================================
+# The mapping table
+#
+# Most fields reach their variable through one table of <yaml path>:<VARIABLE>
+# pairs in the script. These tests hold whatever reads that table to three
+# things: every pair is honoured, a value never lands under a neighbour's name
+# whichever fields are set or missing, and a value is exported exactly as
+# written. They take the table from the script, so a new pair is covered the
+# day it is added.
+# =============================================================================
+
+# The table, one "<yaml path> <VARIABLE>" per line, in the script's order
+mapped_fields() {
+  awk '/^MAPPINGS=\(/ { inside = 1; next } inside && /^\)/ { inside = 0 } inside' "${SCRIPT}" \
+    | sed -n -E 's/^[[:space:]]*"([^":]+):([^"]+)".*$/\1 \2/p'
 }
 
-@test "KUBERNETES_NAMESPACE_* use spec.main.generators.namespace, name kept as written" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    generators:
-      namespace:
-        enabled: true
-        name: '${Environment}'
-        combinedSubPath: extra
-        additionalLabels: 'tier=tools'
-        additionalAnnotations: 'owner=platform-team'
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_NAMESPACE_GENERATION_ENABLED" "true"
-  assert_github_output "KUBERNETES_NAMESPACE_NAME" '${Environment}'
-  assert_github_output "KUBERNETES_NAMESPACE_COMBINED_SUB_PATH" "extra"
-  assert_github_output "KUBERNETES_NAMESPACE_ADDITIONAL_LABELS" "tier=tools"
-  assert_github_output "KUBERNETES_NAMESPACE_ADDITIONAL_ANNOTATIONS" "owner=platform-team"
+# Write a file that sets mapped fields, each to a value that says which field
+# it is (value-<position in the table>), and note what must follow from it.
+# Usage: write_pm_mapped_fields <all|odd|even>
+# Sets MAPPED_EXPORTS and MAPPED_LOG_LINES to files of the expected lines, and
+# MAPPED_PLATFORM_SET to true when docker.platform is among the fields set.
+write_pm_mapped_fields() {
+  local which="${1}" position=0 path name value
+  local expression='.apiVersion = "kaptain.org/1.10" | .kind = "test-build"'
+  MAPPED_EXPORTS="${TEST_DIR}/mapped-exports-expected"
+  MAPPED_LOG_LINES="${TEST_DIR}/mapped-log-lines-expected"
+  MAPPED_PLATFORM_SET="false"
+  : > "${MAPPED_EXPORTS}"
+  : > "${MAPPED_LOG_LINES}"
+  while read -r path name; do
+    position=$((position + 1))
+    if [[ "${which}" == "odd" && $((position % 2)) -eq 0 ]]; then continue; fi
+    if [[ "${which}" == "even" && $((position % 2)) -eq 1 ]]; then continue; fi
+    value="value-${position}"
+    # The one mapped field whose value the script checks: it must be a real
+    # platform, so it is asserted by name instead of by its position
+    if [[ "${path}" == "spec.main.docker.platform" ]]; then
+      expression="${expression} | .${path} = \"linux/amd64\""
+      MAPPED_PLATFORM_SET="true"
+      continue
+    fi
+    expression="${expression} | .${path} = \"${value}\""
+    echo "${name}=${value}" >> "${MAPPED_EXPORTS}"
+    echo "Field .${path} = \"${value}\" exported as ${name}" >> "${MAPPED_LOG_LINES}"
+  done < <(mapped_fields)
+  if [[ "${position}" -lt 200 ]]; then
+    echo "Only ${position} mappings were read from ${SCRIPT}: has the table moved?"
+    return 1
+  fi
+  yq -n "${expression}" > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml"
 }
 
-@test "KUBERNETES_CONFIGMAP_SUB_PATH defaults to src/configmap when absent" {
+# Every value-<n> in a file of NAME=value lines must be an expected one under
+# its expected name, and every expected one must be there. A stray, a missing
+# one and one under the wrong name all show up in the difference.
+# Usage: assert_mapped_exports <file>
+assert_mapped_exports() {
+  local actual="${TEST_DIR}/mapped-exports-actual"
+  grep -E '^[A-Z0-9_]+=value-[0-9]+$' "${1}" | sort -u > "${actual}" || true
+  if ! diff <(sort "${MAPPED_EXPORTS}") "${actual}"; then
+    echo "Mapped exports in ${1} differ (< expected, > actual)"
+    return 1
+  fi
+}
+
+# GITHUB_OUTPUT, all of it, must be what a file that sets nothing gives, with
+# the fields that were set laid over it: no line more, none fewer, none changed.
+# Usage: assert_exports_are_nothing_set_plus_mapped <exports-of-nothing-set>
+assert_exports_are_nothing_set_plus_mapped() {
+  local expected="${TEST_DIR}/all-exports-expected" actual="${TEST_DIR}/all-exports-actual"
+  local laid_over="${TEST_DIR}/mapped-exports-laid-over"
+  cp "${MAPPED_EXPORTS}" "${laid_over}"
+  if [[ "${MAPPED_PLATFORM_SET}" == "true" ]]; then
+    echo "DOCKER_PLATFORM=linux/amd64" >> "${laid_over}"
+  fi
+  {
+    awk -F= 'NR == FNR { set[$1] = 1; next } !($1 in set)' "${laid_over}" "${1}"
+    cat "${laid_over}"
+  } | sort -u > "${expected}"
+  sort -u "${GITHUB_OUTPUT}" > "${actual}"
+  if ! diff "${expected}" "${actual}"; then
+    echo "GITHUB_OUTPUT differs from nothing set plus the mapped fields (< expected, > actual)"
+    return 1
+  fi
+}
+
+# The same for the log: one line per field set, naming its path, and no other
+assert_mapped_log_lines() {
+  local actual="${TEST_DIR}/mapped-log-lines-actual"
+  echo "${output}" | grep -E '^Field \.[^ ]+ = "value-[0-9]+" exported as [A-Z0-9_]+$' | sort -u > "${actual}" || true
+  if ! diff <(sort "${MAPPED_LOG_LINES}") "${actual}"; then
+    echo "Mapped log lines differ (< expected, > actual)"
+    return 1
+  fi
+}
+
+# Usage: assert_github_output_line <the whole line, exactly>
+assert_github_output_line() {
+  if ! grep -qxF -- "${1}" "${GITHUB_OUTPUT}"; then
+    echo "No such line in GITHUB_OUTPUT: ${1}"
+    return 1
+  fi
+}
+
+# Usage: assert_not_exported <VARIABLE>
+assert_not_exported() {
+  local count
+  count=$(grep -c "^${1}=" "${GITHUB_OUTPUT}" || true)
+  if [[ "${count}" -ne 0 ]]; then
+    echo "${1} was exported: $(grep "^${1}=" "${GITHUB_OUTPUT}")"
+    return 1
+  fi
+}
+
+# Four runs: nothing set, to know what the script exports regardless, then the
+# whole table at once, then each half of it with the other half missing. The
+# halves put every field between two neighbours in the other state, both ways
+# round.
+@test "mapping table: all of it, then each half, every field is exported under its own name and nothing else changes" {
+  # The reference flow reads the same values from its own file
+  export REFERENCE_SCRIPT_OUTPUT="${TEST_DIR}/reference-script-output"
+
   write_pm
   run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_CONFIGMAP_SUB_PATH" "src/configmap"
+  [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+  sort -u "${GITHUB_OUTPUT}" > "${TEST_DIR}/exports-of-nothing-set"
+
+  local which
+  for which in all odd even; do
+    echo "With ${which} of the mapped fields set:"
+    write_pm_mapped_fields "${which}" || return 1
+    : > "${GITHUB_OUTPUT}"
+    : > "${REFERENCE_SCRIPT_OUTPUT}"
+    run_script
+    [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+    assert_exports_are_nothing_set_plus_mapped "${TEST_DIR}/exports-of-nothing-set" || return 1
+    assert_mapped_exports "${REFERENCE_SCRIPT_OUTPUT}" || return 1
+    assert_mapped_log_lines || return 1
+  done
 }
 
-@test "KUBERNETES_SECRET_TEMPLATE_SUB_PATH defaults to src/secret.template when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "KUBERNETES_SECRET_TEMPLATE_SUB_PATH" "src/secret.template"
-}
-
-# =============================================================================
-# JSON extraction fields
-# =============================================================================
-
-@test "DOCKER_REGISTRY_LOGINS exported as JSON when present" {
+# What the script does today with values that are awkward to carry, pinned so
+# that a change to how the table is read cannot alter any of it unnoticed. Not
+# all of it is by design: the checks that are not say so.
+@test "mapping table: awkward values are exported exactly as written, and empty ones are skipped" {
   cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.10
 kind: test-build
+metadata:
+  description: |-
+    first line
+    second line
 spec:
+  global:
+    configSubPath: "two words"
+    secretsSubPath: "  padded  "
+    tokens:
+      nameValidation: "null"
+      substitutionPasses: 42
+      valueTrailingNewline: TRUE
+    release:
+      versioning:
+        maxParts: -3
+        strategy: "017"
+        patternType: "true"
+        useSourceVersionExact: False
+        source:
+          subPath: ""
+          fileName: ~
+          pattern: {}
+          prefixParts: []
+        sourceTwo:
+          subPath: "{}"
+          fileName: "[]"
+          pattern: 0
+          prefixParts: null
   main:
-    docker:
-      logins:
-        - registry: ghcr.io
-          username: user
+    hooks:
+      preBuild: 'a=b,c=d'
+      preTaggingTests: 'http://x/y#frag: yes'
+      postVersionsAndNaming: 'it''s "quoted"'
+      preDockerPrepare: 'back\slash and \n stays'
+      postDockerTests: '$(touch pwned) `touch pwned2` ${HOME}'
+      prePackagePrepare: '*.yaml ? [a-z]'
+      postPackageTests: "tab\there"
+      prePublish: 'naïve ✓'
+      postBuild: '-n -e looks like echo flags'
+    manifests:
+      subPath: 'after the awkward ones'
 EOF
   run_script
-  [ "${status}" -eq 0 ]
-  assert_output_contains "DOCKER_REGISTRY_LOGINS"
-  local value
-  value=$(github_output_value "DOCKER_REGISTRY_LOGINS")
-  [[ -n "${value}" ]] || return 1
-  [[ "${value}" == *"ghcr.io"* ]] || return 1
+  [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+  assert_output_contains "Loaded 21 value(s) from KaptainPM.yaml" || return 1
+
+  # Spaces inside a value, and at either end of it
+  assert_github_output_line 'CONFIG_SUB_PATH=two words' || return 1
+  assert_github_output_line 'SECRETS_SUB_PATH=  padded  ' || return 1
+
+  # Numbers and booleans, bare and quoted: booleans always lowercase
+  assert_github_output_line 'TOKEN_SUBSTITUTION_PASSES=42' || return 1
+  assert_github_output_line 'TAG_VERSION_MAX_PARTS=-3' || return 1
+  assert_github_output_line 'TAG_VERSION_SOURCE_TWO_PATTERN=0' || return 1
+  assert_github_output_line 'TAG_VERSION_CALCULATION_STRATEGY=017' || return 1
+  assert_github_output_line 'CONFIG_VALUE_TRAILING_NEWLINE=true' || return 1
+  assert_github_output_line 'TAG_VERSION_USE_SOURCE_VERSION_EXACT=false' || return 1
+  assert_github_output_line 'TAG_VERSION_PATTERN_TYPE=true' || return 1
+
+  # Characters that mean something to a shell, to YAML or to echo
+  assert_github_output_line 'HOOK_PRE_BUILD_SCRIPT_SUB_PATH=a=b,c=d' || return 1
+  assert_github_output_line 'HOOK_PRE_TAGGING_TESTS_SCRIPT_SUB_PATH=http://x/y#frag: yes' || return 1
+  assert_github_output_line "HOOK_POST_VERSIONS_AND_NAMING_SCRIPT_SUB_PATH=it's \"quoted\"" || return 1
+  assert_github_output_line 'HOOK_PRE_DOCKER_PREPARE_SCRIPT_SUB_PATH=back\slash and \n stays' || return 1
+  assert_github_output_line 'HOOK_PRE_PACKAGE_PREPARE_SCRIPT_SUB_PATH=*.yaml ? [a-z]' || return 1
+  assert_github_output_line $'HOOK_POST_PACKAGE_TESTS_SCRIPT_SUB_PATH=tab\there' || return 1
+  assert_github_output_line 'HOOK_PRE_PUBLISH_SCRIPT_SUB_PATH=naïve ✓' || return 1
+  assert_github_output_line 'HOOK_POST_BUILD_SCRIPT_SUB_PATH=-n -e looks like echo flags' || return 1
+
+  # A value is data: nothing in it is ever run or expanded
+  assert_github_output_line 'HOOK_POST_DOCKER_TESTS_SCRIPT_SUB_PATH=$(touch pwned) `touch pwned2` ${HOME}' || return 1
+  [[ ! -e "${TEST_DIR}/pwned" && ! -e "${TEST_DIR}/pwned2" ]] || return 1
+
+  # The field after all of those is still under its own name
+  assert_github_output_line 'MANIFESTS_SUB_PATH=after the awkward ones' || return 1
+
+  # Nothing to export: the empty string, null, an empty map and an empty list
+  assert_not_exported "TAG_VERSION_SOURCE_SUB_PATH" || return 1
+  assert_not_exported "TAG_VERSION_SOURCE_TWO_PREFIX_PARTS" || return 1
+  assert_not_exported "TAG_VERSION_SOURCE_CUSTOM_PATTERN" || return 1
+  assert_not_exported "TAG_VERSION_PREFIX_PARTS" || return 1
+
+  # As it is today, not by design: the quoted strings "null", "{}" and "[]"
+  # are skipped as if they were the real thing
+  assert_not_exported "TOKEN_NAME_VALIDATION" || return 1
+  assert_not_exported "TAG_VERSION_SOURCE_TWO_SUB_PATH" || return 1
+  assert_not_exported "TAG_VERSION_SOURCE_TWO_FILE_NAME" || return 1
+
+  # As it is today, not by design: a null written as ~ is exported as a tilde
+  assert_github_output_line 'TAG_VERSION_SOURCE_FILE_NAME=~' || return 1
+
+  # As it is today, not by design: a value of several lines is written as
+  # several lines, the later ones with no name in front of them
+  [[ "$(grep -A1 -xF 'METADATA_DESCRIPTION=first line' "${GITHUB_OUTPUT}" | tail -1)" == "second line" ]] || return 1
 }
 
-@test "DOCKER_REGISTRY_LOGINS not exported when absent" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_output_not_contains "DOCKER_REGISTRY_LOGINS"
-}
-
-@test "VENDOR_HELM_RENDERED_MOVE_FILES exported as JSON when present" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    vendorHelmRendered:
-      moveFiles:
-        - from: a.yaml
-          to: b.yaml
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  local value
-  value=$(github_output_value "VENDOR_HELM_RENDERED_MOVE_FILES")
-  [[ -n "${value}" ]] || return 1
-  [[ "${value}" == *"a.yaml"* ]] || return 1
-}
-
-@test "VENDOR_HELM_RENDERED_SED_REPLACE exported as JSON when present" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    vendorHelmRendered:
-      sedReplace:
-        - pattern: foo
-          replacement: bar
-          file: test.yaml
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  local value
-  value=$(github_output_value "VENDOR_HELM_RENDERED_SED_REPLACE")
-  [[ -n "${value}" ]] || return 1
-  [[ "${value}" == *"foo"* ]] || return 1
-}
-
-@test "VENDOR_HELM_RENDERED_YQ_TRANSFORM exported as JSON when present" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    vendorHelmRendered:
-      yqTransform:
-        - expression: ".foo = \"bar\""
-          file: test.yaml
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  local value
-  value=$(github_output_value "VENDOR_HELM_RENDERED_YQ_TRANSFORM")
-  [[ -n "${value}" ]] || return 1
-}
-
-@test "VENDOR_HELM_RENDERED_IMAGE_RETAGS exported as JSON when present" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    vendorHelmRendered:
-      imageRetags:
-        - sourceImage: foo:1.0
-          targetImage: bar:1.0
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  local value
-  value=$(github_output_value "VENDOR_HELM_RENDERED_IMAGE_RETAGS")
-  [[ -n "${value}" ]] || return 1
-  [[ "${value}" == *"foo:1.0"* ]] || return 1
-}
-
-# =============================================================================
-# Mapping loop - spot check a few fields
-# =============================================================================
-
-@test "exports TOKEN_DELIMITER_STYLE from yaml" {
+# A plain value where the table expects a map with fields under it. yq finds
+# nothing at all down such a path, which must read as absent and must not push
+# the fields after it out of step.
+@test "mapping table: a plain value where a map is expected reads as absent, and the fields after it are unharmed" {
   cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.10
 kind: test-build
 spec:
   global:
-    tokens:
-      delimiterStyle: "@@"
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "TOKEN_DELIMITER_STYLE" "@@"
-}
-
-@test "exports GITHUB_RELEASE_RAW_FILES from yaml" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  platform:
-    githubActions:
-      release:
-        rawFiles: dist/notes-VERSION.md,dist/sums-VERSION.txt
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "GITHUB_RELEASE_RAW_FILES" "dist/notes-VERSION.md,dist/sums-VERSION.txt"
-}
-
-@test "exports DOCKER_PLATFORM from yaml" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
+    release: not-a-map
   main:
-    docker:
-      platform: linux/amd64,linux/arm64
+    hooks: not-a-map
+    manifests:
+      subPath: after the plain ones
 EOF
   run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "DOCKER_PLATFORM" "linux/amd64,linux/arm64"
+  [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+  assert_output_contains "Loaded 1 value(s) from KaptainPM.yaml" || return 1
+  assert_github_output_line 'MANIFESTS_SUB_PATH=after the plain ones' || return 1
+  assert_not_exported "HOOK_PRE_BUILD_SCRIPT_SUB_PATH" || return 1
+  assert_not_exported "HOOK_POST_BUILD_SCRIPT_SUB_PATH" || return 1
+  assert_not_exported "TAG_VERSION_MAX_PARTS" || return 1
 }
 
-@test "exports LAYER_TOKEN_SUBSTITUTION string false from yaml" {
+# A list where the table expects a map is an error to yq. The load fails, and
+# says so, before any mapped field is exported: with a value missing, every
+# field after it would be under another field's name.
+@test "mapping table: a list where a map is expected fails the load before anything mapped is exported" {
   cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.10
 kind: test-build
 spec:
+  global:
+    configSubPath: before the list
   main:
-    layer:
-      tokenSubstitution: "false"
+    hooks:
+      - a list where a map is expected
 EOF
   run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "LAYER_TOKEN_SUBSTITUTION" "false"
-}
-
-@test "exports LAYER_TOKEN_SUBSTITUTION bare boolean false from yaml" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    layer:
-      tokenSubstitution: false
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "LAYER_TOKEN_SUBSTITUTION" "false"
-}
-
-@test "exports LAYER_PACKAGING_BASE_IMAGE from yaml" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    layer:
-      packagingBaseImage: alpine:3.19
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "LAYER_PACKAGING_BASE_IMAGE" "alpine:3.19"
+  [[ "${status}" -eq 1 ]] || { echo "${output}"; return 1; }
+  assert_output_contains "yq did not give one value per field" || return 1
+  assert_not_exported "CONFIG_SUB_PATH" || return 1
 }
 
 # =============================================================================
 # Target registry/namespace resolution (authoritative - no later resolve step)
 # =============================================================================
-
-@test "registry/namespace: spec values win over platform defaults" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    docker:
-      targetRegistry: quay.io
-      targetNamespace: my-ns
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "DOCKER_TARGET_REGISTRY" "quay.io"
-  assert_github_output "DOCKER_TARGET_NAMESPACE" "my-ns"
-}
-
-@test "registry/namespace: platform defaults used when spec absent, always emitted" {
-  write_pm
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "DOCKER_TARGET_REGISTRY" "ghcr.io"
-  assert_github_output "DOCKER_TARGET_NAMESPACE" "kube-kaptain"
-}
-
-@test "targetIncludeNamespace=false: namespace emitted empty despite platform default" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  main:
-    docker:
-      targetIncludeNamespace: false
-EOF
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "DOCKER_TARGET_NAMESPACE" ""
-  [[ "$output" == *"targetIncludeNamespace=false"* ]] || return 1
-}
 
 @test "no registry anywhere: fails for normal build kinds" {
   unset DOCKER_TARGET_REGISTRY
@@ -691,31 +700,6 @@ YAML
   assert_github_output "RELEASE_BRANCH" "origin/main"
   assert_github_output "ADDITIONAL_RELEASE_BRANCHES" ""
   [[ "$output" == *"file release config ignored"* ]] || return 1
-}
-
-@test "no incoming RELEASE_BRANCH: file config applies including additional branches" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'YAML'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  global:
-    release:
-      branch: trunk
-      additionalBranches: main-1.34
-YAML
-  unset RELEASE_BRANCH 2>/dev/null || true
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "RELEASE_BRANCH" "trunk"
-  assert_github_output "ADDITIONAL_RELEASE_BRANCHES" "main-1.34"
-}
-
-@test "no incoming RELEASE_BRANCH and no file config: defaults to main" {
-  write_pm
-  unset RELEASE_BRANCH 2>/dev/null || true
-  run_script
-  [ "${status}" -eq 0 ]
-  assert_github_output "RELEASE_BRANCH" "main"
 }
 
 # =============================================================================
@@ -809,7 +793,7 @@ token_file() {
   echo "${TEST_DIR}/${2:-kaptain-out}/builtin-resolved-tokens/${1}"
 }
 
-@test "deferred scalars replay in UPPER_SNAKE when the style resolves to it" {
+@test "deferred tokens replay in UPPER_SNAKE when the style resolves to it: scalars and layer entries" {
   cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.10
 kind: test-build
@@ -820,111 +804,61 @@ spec:
 EOF
   append_scalar BUILD_TIMESTAMP "2026-06-17T14:32:15Z"
   append_scalar GIT_BRANCH      "main"
+  append_entry "layer-github-flow-strict:1.2.3" "1.2.3" layers "1.2.3"
 
   run_script
   [ "${status}" -eq 0 ]
   [ "$(cat "$(token_file build/BUILD_TIMESTAMP)")" = "2026-06-17T14:32:15Z" ]
   [ "$(cat "$(token_file git/GIT_BRANCH)")" = "main" ]
+  # A layer entry honours the resolved name style
+  [ "$(cat "$(token_file layers/LAYER_LAYER_GITHUB_FLOW_STRICT_REF)")" = "layer-github-flow-strict:1.2.3" ]
 }
 
-@test "deferred scalars replay in PascalCase when the style is defaulted" {
+# One pending file with a record of every sort, replayed in the default style
+# into a dir that an earlier step has already written to.
+@test "deferred tokens replay in PascalCase when the style is defaulted: scalars, layer entries, merged, verbatim" {
   write_pm
   append_scalar BUILD_TIMESTAMP     "2026-06-17T14:32:15Z"
   append_scalar IMAGE_BUILD_COMMAND "docker"
-
-  run_script
-  [ "${status}" -eq 0 ]
-  [ "$(cat "$(token_file build/BuildTimestamp)")" = "2026-06-17T14:32:15Z" ]
-  [ "$(cat "$(token_file image/ImageBuildCommand)")" = "docker" ]
-  [ ! -f "$(token_file build/BUILD_TIMESTAMP)" ]
-}
-
-@test "pending file is removed once replayed" {
-  write_pm
-  append_scalar BUILD_MODE "build_server"
-
-  run_script
-  [ "${status}" -eq 0 ]
-  [ ! -f "${TEST_DIR}/kaptain-out/builtin-tokens-pending" ]
-}
-
-@test "replay preserves values verbatim, including multi-line and no trailing newline" {
-  write_pm
   append_scalar KAPTAINPM_METADATA_DESCRIPTION "first line
 second line"
   append_scalar BUILD_MODE "local"
+  append_entry "ghcr.io/kube-kaptain/layer-github-flow-strict:1.2.3" "1.2.3" layers "1.2.3"
+  append_entry "layer-github-flow-strict:1.2.3@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" "1.2.3" layers "1.2.3" \
+    "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  mkdir -p "${TEST_DIR}/kaptain-out/builtin-resolved-tokens/repository"
+  printf '%s' "my-repo" > "${TEST_DIR}/kaptain-out/builtin-resolved-tokens/repository/RepositoryName"
 
   run_script
   [ "${status}" -eq 0 ]
+
+  # Scalars, in PascalCase and not in UPPER_SNAKE
+  [ "$(cat "$(token_file build/BuildTimestamp)")" = "2026-06-17T14:32:15Z" ]
+  [ "$(cat "$(token_file image/ImageBuildCommand)")" = "docker" ]
+  [ ! -f "$(token_file build/BUILD_TIMESTAMP)" ]
+
+  # Values verbatim, including multi-line and no trailing newline
   [ "$(cat "$(token_file kaptainpm/KaptainpmMetadataDescription)")" = "first line
 second line" ]
   [ "$(wc -c < "$(token_file build/BuildMode)" | tr -d ' ')" = "5" ]
-}
 
-@test "deferred layer entry replays into the full four-file set" {
-  write_pm
-  append_entry "ghcr.io/kube-kaptain/layer-github-flow-strict:1.2.3" "1.2.3" layers "1.2.3"
-
-  run_script
-  [ "${status}" -eq 0 ]
+  # A layer entry replays into the full four-file set
   local base="layers/LayerGhcrIoKubeKaptainLayerGithubFlowStrict"
   [ "$(cat "$(token_file "${base}Ref")")" = "ghcr.io/kube-kaptain/layer-github-flow-strict:1.2.3" ]
   [ "$(cat "$(token_file "${base}VersionSpec")")" = "1.2.3" ]
   [ "$(cat "$(token_file "${base}Version")")" = "1.2.3" ]
   [ "$(cat "$(token_file "${base}ManifestsDockerTag")")" = "1.2.3" ]
-}
 
-@test "deferred layer entry honours the resolved name style" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  global:
-    tokens:
-      nameStyle: UPPER_SNAKE
-EOF
-  append_entry "layer-github-flow-strict:1.2.3" "1.2.3" layers "1.2.3"
+  # A pinned layer entry replays with its Digest token
+  [[ "$(cat "$(token_file layers/LayerLayerGithubFlowStrictVersionSpec)")" == "1.2.3" ]] || return 1
+  [[ "$(cat "$(token_file layers/LayerLayerGithubFlowStrictDigest)")" == "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ]] || return 1
 
-  run_script
-  [ "${status}" -eq 0 ]
-  [ "$(cat "$(token_file layers/LAYER_LAYER_GITHUB_FLOW_STRICT_REF)")" = "layer-github-flow-strict:1.2.3" ]
-}
-
-@test "replay merges into an existing builtin-resolved-tokens dir" {
-  write_pm
-  mkdir -p "${TEST_DIR}/kaptain-out/builtin-resolved-tokens/repository"
-  printf '%s' "my-repo" > "${TEST_DIR}/kaptain-out/builtin-resolved-tokens/repository/RepositoryName"
-  append_scalar BUILD_MODE "build_server"
-
-  run_script
-  [ "${status}" -eq 0 ]
+  # The replay merges into the existing dir: what was there stays
   [ "$(cat "$(token_file repository/RepositoryName)")" = "my-repo" ]
-  [ "$(cat "$(token_file build/BuildMode)")" = "build_server" ]
-}
+  [ "$(cat "$(token_file build/BuildMode)")" = "local" ]
 
-@test "replay finds tokens kaptain-init deferred before a custom outputSubPath was known" {
-  cat > "${TEST_DIR}/kaptainpm/final/KaptainPM.yaml" << 'EOF'
-apiVersion: kaptain.org/1.10
-kind: test-build
-spec:
-  global:
-    outputSubPath: custom-out
-EOF
-  # kaptain-init runs before the configured dir is known, so it records into
-  # the dir the build started with
-  append_scalar BUILD_MODE "build_server"
-
-  run_script
-  [[ "${status}" -eq 0 ]] || return 1
-  [[ "$(cat "$(token_file build/BuildMode custom-out)")" == "build_server" ]] || return 1
-}
-
-@test "no pending file is a silent no-op" {
-  write_pm
-
-  run_script
-  [ "${status}" -eq 0 ]
-  [ ! -d "${TEST_DIR}/kaptain-out/builtin-resolved-tokens" ]
+  # The pending file is removed once replayed
+  [ ! -f "${TEST_DIR}/kaptain-out/builtin-tokens-pending" ]
 }
 
 @test "unknown record type fails the build" {
@@ -1111,15 +1045,28 @@ spec:
 EOF2
 }
 
-@test "output dir: earlier steps' output moves into the configured dir" {
+@test "output dir: earlier steps' output moves into the configured dir, push list and deferred tokens with it" {
   write_pm_output_sub_path custom-out
-  mkdir -p "${TEST_DIR}/kaptain-out/earlier-step"
+  mkdir -p "${TEST_DIR}/kaptain-out/earlier-step" "${TEST_DIR}/kaptain-out/docker-push-all"
   printf 'x' > "${TEST_DIR}/kaptain-out/earlier-step/file"
+  : > "${TEST_DIR}/kaptain-out/docker-push-all/image-uris"
+  export DOCKER_PUSH_IMAGE_LIST_FILE="kaptain-out/docker-push-all/image-uris"
+  # kaptain-init runs before the configured dir is known, so it records into
+  # the dir the build started with
+  append_scalar BUILD_MODE "build_server"
+
   run_script
   [[ "${status}" -eq 0 ]] || return 1
   [[ -f "${TEST_DIR}/custom-out/earlier-step/file" ]] || return 1
   [[ ! -e "${TEST_DIR}/kaptain-out" ]] || return 1
   assert_github_output "OUTPUT_SUB_PATH" "custom-out"
+
+  # The push list path follows the move
+  assert_github_output "DOCKER_PUSH_IMAGE_LIST_FILE" "custom-out/docker-push-all/image-uris"
+  [[ -f "${TEST_DIR}/custom-out/docker-push-all/image-uris" ]] || return 1
+
+  # The replay finds tokens kaptain-init deferred before the configured dir was known
+  [[ "$(cat "$(token_file build/BuildMode custom-out)")" == "build_server" ]] || return 1
 }
 
 @test "output dir: a stale configured dir from an earlier run is replaced" {
@@ -1142,11 +1089,13 @@ EOF2
   [[ -f "${TEST_DIR}/build/out/file" ]] || return 1
 }
 
-@test "output dir: with no starting dir the configured one is just created" {
+@test "output dir: with no starting dir the configured one is just created, and exported" {
   write_pm_output_sub_path custom-out
   run_script
   [[ "${status}" -eq 0 ]] || return 1
   [[ -d "${TEST_DIR}/custom-out" ]] || return 1
+  # OUTPUT_SUB_PATH uses the value from the file when present
+  assert_github_output "OUTPUT_SUB_PATH" "custom-out"
 }
 
 @test "output dir: the same value as the starting dir touches nothing" {
@@ -1157,17 +1106,6 @@ EOF2
   [[ "${status}" -eq 0 ]] || return 1
   [[ -f "${TEST_DIR}/kaptain-out/sentinel" ]] || return 1
   [[ "$output" != *"Moving the build's output dir"* ]] || return 1
-}
-
-@test "output dir: the push list path follows the move" {
-  write_pm_output_sub_path custom-out
-  mkdir -p "${TEST_DIR}/kaptain-out/docker-push-all"
-  : > "${TEST_DIR}/kaptain-out/docker-push-all/image-uris"
-  export DOCKER_PUSH_IMAGE_LIST_FILE="kaptain-out/docker-push-all/image-uris"
-  run_script
-  [[ "${status}" -eq 0 ]] || return 1
-  assert_github_output "DOCKER_PUSH_IMAGE_LIST_FILE" "custom-out/docker-push-all/image-uris"
-  [[ -f "${TEST_DIR}/custom-out/docker-push-all/image-uris" ]] || return 1
 }
 
 @test "output dir: unsafe configured paths fail before anything is touched" {
@@ -1210,17 +1148,6 @@ EOF2
   [[ "${status}" -eq 1 ]] || return 1
   assert_output_contains "holds files tracked by git"
   [[ -f "${repo}/docs/README.md" ]] || return 1
-}
-
-@test "deferred pinned layer entry replays with its Digest token" {
-  write_pm
-  append_entry "layer-github-flow-strict:1.2.3@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" "1.2.3" layers "1.2.3" \
-    "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-  run_script
-  [[ "${status}" -eq 0 ]] || return 1
-  [[ "$(cat "$(token_file layers/LayerLayerGithubFlowStrictVersionSpec)")" == "1.2.3" ]] || return 1
-  [[ "$(cat "$(token_file layers/LayerLayerGithubFlowStrictDigest)")" == "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" ]] || return 1
 }
 
 @test "output dir: a configured path through a symlinked parent fails and nothing outside is touched" {
@@ -1292,21 +1219,14 @@ assert_needs_emulation() {
   assert_needs_emulation aarch64 linux/386 true || return 1
 }
 
-@test "docker.platform: a multi-platform build needs emulation on either host" {
+@test "docker.platform: a multi-platform build needs emulation on either host, and the log names the arches" {
   assert_needs_emulation x86_64 linux/amd64,linux/arm64 true || return 1
+  assert_output_contains "Docker platform linux/amd64,linux/arm64 on a x86_64 host: emulation needed for arm64" || return 1
   assert_needs_emulation aarch64 linux/arm64,linux/amd64 true || return 1
 }
 
 @test "docker.platform: an unrecognised host arch needs emulation for everything" {
   assert_needs_emulation riscv64 linux/amd64 true || return 1
-}
-
-@test "docker.platform: the log names the arches that need emulation" {
-  mock_host_arch x86_64
-  write_pm_platform linux/amd64,linux/arm64
-  run_script
-  [[ "${status}" -eq 0 ]] || return 1
-  assert_output_contains "Docker platform linux/amd64,linux/arm64 on a x86_64 host: emulation needed for arm64"
 }
 
 @test "docker.platform: not set, the default decides" {

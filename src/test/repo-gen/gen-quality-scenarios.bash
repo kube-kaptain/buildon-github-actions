@@ -9,8 +9,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/common.bash"
 
 # Scratch repos go under the repo root kaptain-out/, not the source tree; only
-# the bundles in ../fixtures are kept.
-OUTPUT_DIR="${1:-$(cd "$SCRIPT_DIR/../../.." && pwd)/kaptain-out/test-repo-gen}"
+# the bundles in ../fixtures are kept. Each object format gets its own scratch
+# dir: git init cannot change the format of a repo that is already there.
+OUTPUT_DIR="${1:-$(cd "$SCRIPT_DIR/../../.." && pwd)/kaptain-out/test-repo-gen${GIT_DEFAULT_HASH:+-${GIT_DEFAULT_HASH}}}"
 mkdir -p "$OUTPUT_DIR"
 
 # Scenario: Clean feature branch - should pass all checks

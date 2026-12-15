@@ -40,6 +40,10 @@
 #                               (verbatim entries, one '- <entry>' per line)
 #   CONTENT_RESOLVED_FILE     - ${CONTENT_BASE}/contents-resolved.yaml |
 #                               templates-resolved.yaml (resolved OCI URIs)
+#   CONTENT_VERSIONS_FILE     - ${CONTENT_BASE}/contents-versions.tsv |
+#                               templates-versions.tsv: '<project><TAB><version>'
+#                               per entry, the project being the dir the entry
+#                               is staged under and the version the one resolved
 #
 # Policy-free: the library only stages whatever is in the spec field into
 # per-bundle subdirectories. Conflict detection across defaults, scheme
@@ -90,9 +94,10 @@ CONTENT_EXTRACT_DIR="${CONTENT_BASE}/extract"
 CONTENT_UNZIPPED_DIR="${CONTENT_BASE}/unzipped"
 CONTENT_LIST_FILE="${CONTENT_BASE}/${CONTENT_FLAVOUR}.yaml"
 CONTENT_RESOLVED_FILE="${CONTENT_BASE}/${CONTENT_FLAVOUR}-resolved.yaml"
+CONTENT_VERSIONS_FILE="${CONTENT_BASE}/${CONTENT_FLAVOUR}-versions.tsv"
 export CONTENT_BASE CONTENT_MANIFESTS_DIR CONTENT_DEFAULTS_DIR \
        CONTENT_CONTRACTS_DIR CONTENT_EXTRACT_DIR CONTENT_UNZIPPED_DIR \
-       CONTENT_LIST_FILE CONTENT_RESOLVED_FILE
+       CONTENT_LIST_FILE CONTENT_RESOLVED_FILE CONTENT_VERSIONS_FILE
 
 log "content-resolve: flavour=${CONTENT_FLAVOUR}"
 log "content-resolve: base=${CONTENT_BASE}"
@@ -491,6 +496,7 @@ content_resolve_all() {
 
   : > "${CONTENT_LIST_FILE}"
   : > "${CONTENT_RESOLVED_FILE}"
+  : > "${CONTENT_VERSIONS_FILE}"
 
   local entries
   entries=$(yq eval "${CONTENT_RESOLVE_SPEC_EXPR}" "${kaptainpm_file}" 2>/dev/null || true)
@@ -567,6 +573,9 @@ content_resolve_all() {
     content_find_zips "${extract_dir}" || return $?
     content_unzip_manifests "${CONTENT_MANIFESTS_ZIP}" "${unzipped_dir}" "${CONTENT_MANIFESTS_DIR}" || return $?
     local project="${CONTENT_PROJECT_NAME}"
+    # The version of what was staged, by the dir it was staged under: the
+    # entry and the resolved URI name the project only as part of a reference
+    printf '%s\t%s\n' "${project}" "${resolved_version}" >> "${CONTENT_VERSIONS_FILE}"
     content_unzip_contract "${CONTENT_CONTRACT_ZIP}" "${unzipped_dir}" \
       "${CONTENT_CONTRACTS_DIR}" "${CONTENT_DEFAULTS_DIR}" "${project}" || return $?
 

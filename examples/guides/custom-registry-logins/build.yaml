@@ -11,7 +11,7 @@ on:
 
 jobs:
   build:
-    uses: kube-kaptain/buildon-github-actions/.github/workflows/docker-build-dockerfile.yaml@1.3.1
+    uses: kube-kaptain/buildon-github-actions/.github/workflows/docker-build-dockerfile.yaml@1.3.2
     permissions:
       contents: write
       packages: write
@@ -19,7 +19,9 @@ jobs:
       id-token: write
     secrets:
       docker-registry-logins-secrets: |
-        DOCKERHUB_USER=${{ secrets.DOCKERHUB_USER }}
-        DOCKERHUB_TOKEN=${{ secrets.DOCKERHUB_TOKEN }}
-        HARBOR_USER=${{ secrets.HARBOR_USER }}
-        HARBOR_PASS=${{ secrets.HARBOR_PASS }}
+        {
+          "DOCKERHUB_USER": ${{ toJSON(secrets.DOCKERHUB_USER) }},
+          "DOCKERHUB_TOKEN": ${{ toJSON(secrets.DOCKERHUB_TOKEN) }},
+          "HARBOR_USER": ${{ toJSON(secrets.HARBOR_USER) }},
+          "HARBOR_PASS": ${{ toJSON(secrets.HARBOR_PASS) }}
+        }

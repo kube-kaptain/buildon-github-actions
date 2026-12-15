@@ -27,8 +27,8 @@ Each login references GitHub Actions secrets by name. In the example, `ECR_USER_
 and `ECR_TOKEN_EAST` must be set in your repository or organisation secrets.
 
 The `build.yaml` passes secrets to the reusable workflow via `docker-registry-logins-secrets`.
-This is a JSON blob the workflow constructs from your `KaptainPM.yaml` login
-config - you just need to make sure the referenced secrets exist.
+This is a JSON object you write in `build.yaml`, with one entry for each secret
+name your `KaptainPM.yaml` login config refers to.
 
 ## Gotchas
 

@@ -129,7 +129,7 @@ validate_common_inputs() {
     exit 1
   fi
 
-  validate_token_styles
+  validate_token_styles || exit $?
   validate_combined_sub_path "${COMBINED_SUB_PATH:-}"
   validate_boolean "KUBERNETES_GLOBAL_PRODUCT_LABELS" "${KUBERNETES_GLOBAL_PRODUCT_LABELS:-true}"
 }
