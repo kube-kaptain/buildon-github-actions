@@ -436,6 +436,10 @@ check_schemas() {
   log_info "Downloading and enforcing env-report.yaml schema"
   "$SCRIPT_DIR/download-and-enforce-env-report-schema.bash"
   log_info "Schema for env-report.yaml matches upstream"
+
+  log_info "Downloading and enforcing environment content data schemas"
+  "$SCRIPT_DIR/download-and-enforce-environment-content-data-schemas.bash"
+  log_info "Schemas for environment content data match upstream"
 }
 
 # Validate every examples/guides/*/KaptainPM.yaml against the pinned schema
