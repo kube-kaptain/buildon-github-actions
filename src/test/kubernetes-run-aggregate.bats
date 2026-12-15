@@ -800,7 +800,7 @@ PRUNED="kaptain-out/run-environment/manifests-pruned"
   PROJECT_NAME=run-foo run_script
   [ "${status}" -ne 0 ]
   assert_output_contains "ApiKey.sha256.aes256: no supported encryption-type suffix"
-  assert_docker_called "run --rm --entrypoint ls ghcr.io/kube-kaptain/image/image-environment-deploy-trixie-slim:1.0.16.1.36.1 /kd/bin/plugins/decryption-providers"
+  assert_docker_called "run --rm --entrypoint ls ghcr.io/kube-kaptain/image/image-environment-deploy-trixie-slim:1.0.25.1.37.1 /kd/bin/plugins/decryption-providers"
 }
 
 @test "preflight: a base image without decryption providers fails" {
