@@ -8,10 +8,12 @@
 #   split_reference_digest <ref>                             - Print ref without digest, then digest
 #   reference_has_tag <ref>                                  - True if ref carries a tag
 #   is_valid_digest <digest>                                 - True for sha256:<64 hex>
-#   verify_digest_matches_tag <tagged-ref> <digest> <platform> - Fail unless the pin matches the tag
+#   verify_digest_matches_tag <tagged-ref> <digest> <platform> [<platform digest fits>]
+#                                                            - Fail unless the pin matches the tag
 #   build_host_platform                                      - Print linux/<arch> of this host, empty if unknown
 #   dockerfile_instruction_lines <dockerfile>                - Print each instruction as one line, heredoc bodies left out
-#   verify_dockerfile_from_digests <dockerfile> <platform>   - Verify every FROM tag@digest line
+#   verify_dockerfile_from_digests <dockerfile> <platform> [<all platforms>]
+#                                                            - Verify every FROM tag@digest line
 #
 # Docker and podman (4.9 and 5.x checked) both pull a tag@digest reference by
 # the digest and silently ignore the tag, so neither says when the tag has moved
@@ -24,6 +26,11 @@
 #   docker containerd - .Id is the index digest, --platform .Id the platform digest
 #   docker classic    - pull the pin and compare .Id (config digest), then untag
 #                       the pin, as the store keeps only one image per repo digest
+#
+# A mismatch says what the tag resolves to now, so the pin can be corrected
+# from the message alone: the index digest, and the platform's own where that
+# could be the pin. Podman and docker containerd record both. Docker classic
+# is not asked, so there the message has the pin only.
 #
 # Requires: IMAGE_BUILD_COMMAND, log.bash sourced
 #
@@ -67,15 +74,21 @@ image_store_kind() {
   fi
 }
 
-# verify_digest_matches_tag <tagged-ref> <digest> <platform>
+# verify_digest_matches_tag <tagged-ref> <digest> <platform> [<platform digest fits: true|false>]
 # Returns 0 when the pin matches what the tag resolves to for the platform,
 # 1 (with an error logged) when it does not or the check cannot be made.
+# <platform digest fits> is false where the platform's own digest could not be
+# the pin, because the same reference is pulled for other platforms too. A
+# mismatch then offers the index digest alone. Default true.
 verify_digest_matches_tag() {
   local tagged_ref="${1}"
   local digest="${2}"
   local platform="${3}"
+  local platform_digest_fits="${4:-true}"
   local repo="${tagged_ref%:*}"
   local store matched="false"
+  # What the tag resolves to now, for the message of a mismatch
+  local now_index="" now_platform=""
 
   log "Verifying ${tagged_ref} is ${digest} for ${platform}"
   if ! ${IMAGE_BUILD_COMMAND} pull --platform "${platform}" "${tagged_ref}"; then
@@ -91,16 +104,30 @@ verify_digest_matches_tag() {
       # newline follows the last digest), is killed by SIGPIPE if that write
       # comes late, and under the callers' pipefail a verified pin then read
       # as a mismatch: an intermittent failure decided by scheduling.
-      local repo_digests repo_digest
-      if ! repo_digests=$(${IMAGE_BUILD_COMMAND} image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "${tagged_ref}"); then
+      # The first line is .Digest, the platform's own digest, which says
+      # which of the RepoDigests is which: the other one is the index.
+      local repo_digests repo_digest other_digests=0
+      if ! repo_digests=$(${IMAGE_BUILD_COMMAND} image inspect --format '{{.Digest}}{{println}}{{range .RepoDigests}}{{println .}}{{end}}' "${tagged_ref}"); then
         log_error "Could not inspect ${tagged_ref} to verify digest ${digest}"
         return 1
       fi
+      now_platform="${repo_digests%%$'\n'*}"
       while IFS= read -r repo_digest; do
+        [[ "${repo_digest}" == *@* ]] || continue
         if [[ "${repo_digest}" == *"@${digest}" ]]; then
           matched="true"
         fi
+        if [[ "${repo_digest##*@}" != "${now_platform}" && "${repo_digest##*@}" != "${now_index}" ]]; then
+          now_index="${repo_digest##*@}"
+          other_digests=$((other_digests + 1))
+        fi
       done <<< "${repo_digests}"
+      # An image known by more than one index, or by none of its own digest,
+      # does not say which the tag names: better nothing than a wrong digest
+      if [[ -z "${now_platform}" || "${other_digests}" -gt 1 ]]; then
+        now_index=""
+        now_platform=""
+      fi
       ;;
     containerd)
       local index_id platform_id
@@ -109,6 +136,8 @@ verify_digest_matches_tag() {
       if [[ "${digest}" == "${index_id}" || "${digest}" == "${platform_id}" ]]; then
         matched="true"
       fi
+      now_index="${index_id}"
+      now_platform="${platform_id}"
       ;;
     classic)
       local tag_id pin_id
@@ -125,7 +154,17 @@ verify_digest_matches_tag() {
   esac
 
   if [[ "${matched}" != "true" ]]; then
-    log_error "Digest mismatch for ${platform}: ${tagged_ref} does not resolve to ${digest} (${store} image store)"
+    log_error "Digest mismatch for ${platform}: ${tagged_ref} does not resolve to the pinned digest (${store} image store)"
+    log_error "  Pinned:      ${digest}"
+    if [[ -n "${now_index}" && "${now_index}" != "${now_platform}" ]]; then
+      log_error "  Tag is now:  ${now_index} (multi-platform index)"
+      if [[ "${platform_digest_fits}" == "true" && -n "${now_platform}" ]]; then
+        log_error "               ${now_platform} (${platform} image)"
+      fi
+    elif [[ -n "${now_platform}" ]]; then
+      # No index: the tag names one image, for one platform
+      log_error "  Tag is now:  ${now_platform} (${platform} image)"
+    fi
     log_error "The tag has moved or the digest is wrong - update the pin, or the tag, so they agree"
     return 1
   fi
@@ -216,7 +255,7 @@ dockerfile_instruction_lines() {
   ' "${1}"
 }
 
-# verify_dockerfile_from_digests <dockerfile> <platform>
+# verify_dockerfile_from_digests <dockerfile> <platform> [<all platforms>]
 # Verifies every FROM instruction that names both a tag and a digest, against
 # the platform that FROM pulls for: its own --platform flag when it has one
 # ($BUILDPLATFORM is this host, $TARGETPLATFORM the platform being built),
@@ -224,10 +263,15 @@ dockerfile_instruction_lines() {
 # from other variables cannot be checked and get a warning, as does a heredoc
 # that never closes, since nothing after it can be read. Returns 1 if any
 # check fails, after checking them all.
+# <all platforms> is every platform the build is for, comma-separated, of
+# which <platform> is the one in hand. With more than one, a FROM that pulls
+# for the platform being built pulls a different image on each pass, so a
+# mismatch on it offers the index digest alone.
 verify_dockerfile_from_digests() {
   local dockerfile="${1}"
   local platform="${2}"
-  local line parsed from_platform check_platform image ref digest failed=0
+  local all_platforms="${3:-}"
+  local line parsed from_platform check_platform platform_digest_fits image ref digest failed=0
 
   while IFS= read -r line || [[ -n "${line}" ]]; do
     if [[ "${line}" == $'\001'* ]]; then
@@ -263,9 +307,15 @@ verify_dockerfile_from_digests() {
       continue
     fi
 
+    platform_digest_fits="true"
     # shellcheck disable=SC2016 # Literal: the Dockerfile's own variable names
     case "${from_platform}" in
-      -|'$TARGETPLATFORM'|'${TARGETPLATFORM}') check_platform="${platform}" ;;
+      -|'$TARGETPLATFORM'|'${TARGETPLATFORM}')
+        check_platform="${platform}"
+        if [[ "${all_platforms}" == *,* ]]; then
+          platform_digest_fits="false"
+        fi
+        ;;
       '$BUILDPLATFORM'|'${BUILDPLATFORM}')     check_platform=$(build_host_platform) ;;
       *'$'*)                                   check_platform="" ;;
       *)                                       check_platform="${from_platform}" ;;
@@ -274,7 +324,7 @@ verify_dockerfile_from_digests() {
       log_warning "FROM platform cannot be resolved, digest not verified: ${line}"
       continue
     fi
-    verify_digest_matches_tag "${ref}" "${digest}" "${check_platform}" || failed=1
+    verify_digest_matches_tag "${ref}" "${digest}" "${check_platform}" "${platform_digest_fits}" || failed=1
   done < <(dockerfile_instruction_lines "${dockerfile}")
 
   return "${failed}"

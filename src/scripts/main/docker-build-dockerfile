@@ -226,8 +226,9 @@ build_for_platform() {
   # Build from substituted directory
   local dockerfile="${context_dir}/Dockerfile"
 
-  # Base images pinned as tag@digest must still match their tag
-  verify_dockerfile_from_digests "${dockerfile}" "${platform}" || exit 1
+  # Base images pinned as tag@digest must still match their tag. The whole
+  # platform list goes too: it decides which digests a mismatch can offer.
+  verify_dockerfile_from_digests "${dockerfile}" "${platform}" "${DOCKER_PLATFORM}" || exit 1
 
   local cmd=("${IMAGE_BUILD_COMMAND}" build --platform "${platform}" -f "${dockerfile}" -t "${image_uri}")
 

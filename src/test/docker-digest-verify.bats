@@ -12,6 +12,7 @@ load helpers
 
 INDEX="sha256:a8560b36e8b8210634f77d9f7f9efd7ffa463e380b75e2e74aff4511df3ef88c"
 AMD64="sha256:1c4eef651f65e2f7daee7ee785882ac164b02b78fb74503052a26dc061c90474"
+ARM64="sha256:f2b0d4e2c5a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c"
 OTHER="sha256:757d680068d77be46fd1ea20fb21db16f150468c5e7079a08a2e4705aec096ac"
 
 setup() {
@@ -20,9 +21,11 @@ setup() {
   : > "${MOCK_CALLS}"
   mkdir -p "${MOCK_BIN_DIR}"
   # Image store mock. MOCK_STORE picks what `info` reports (containerd or
-  # classic); inspect answers come from MOCK_REPO_DIGESTS (podman),
-  # MOCK_TAG_ID / MOCK_PLATFORM_ID (containerd) and MOCK_TAG_ID / MOCK_PIN_ID
-  # (classic). MOCK_PULL_FAILS fails pulls of references containing it.
+  # classic); inspect answers come from MOCK_IMAGE_DIGEST and
+  # MOCK_REPO_DIGESTS (podman: the image's own digest on the first line, then
+  # every digest it is known by), MOCK_TAG_ID / MOCK_PLATFORM_ID (containerd)
+  # and MOCK_TAG_ID / MOCK_PIN_ID (classic). MOCK_PULL_FAILS fails pulls of
+  # references containing it.
   # MOCK_INSPECT_FAILS=true fails the RepoDigests inspect.
   # Like podman, the RepoDigests inspect writes each digest and then a lone
   # newline as separate writes. MOCK_SLOW_WRITES=true makes every write come
@@ -56,6 +59,7 @@ case "$1" in
         echo "Error: mock inspect failure" >&2
         exit 125
       fi
+      late_write "${MOCK_IMAGE_DIGEST:-}"
       for repo_digest in ${MOCK_REPO_DIGESTS:-}; do
         late_write "${repo_digest}"
       done
@@ -236,6 +240,175 @@ run_as_callers_do() {
   [[ "$status" -eq 1 ]] || return 1
   [[ "$output" == *"Failed to pull docker.io/library/alpine:3.21.3"* ]] || return 1
   [[ $(grep -c "image inspect" "${MOCK_CALLS}") -eq 0 ]] || return 1
+}
+
+# =============================================================================
+# verify_digest_matches_tag - what a mismatch says the tag is now
+# =============================================================================
+
+@test "mismatch, podman: says the pin, then what the tag is now: the index and the platform's own image" {
+  export IMAGE_BUILD_COMMAND="podman"
+  export MOCK_IMAGE_DIGEST="${AMD64}"
+  export MOCK_REPO_DIGESTS="docker.io/library/alpine@${AMD64} docker.io/library/alpine@${INDEX}"
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"Digest mismatch for linux/amd64: docker.io/library/alpine:3.21.3 does not resolve to the pinned digest (podman image store)"* ]] || return 1
+  [[ "$output" == *"  Pinned:      ${OTHER}"* ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${INDEX} (multi-platform index)"* ]] || return 1
+  [[ "$output" == *"               ${AMD64} (linux/amd64 image)"* ]] || return 1
+  [[ "$output" == *"The tag has moved or the digest is wrong - update the pin, or the tag, so they agree"* ]] || return 1
+}
+
+@test "mismatch, podman: the order the digests are recorded in does not change which is which" {
+  export IMAGE_BUILD_COMMAND="podman"
+  export MOCK_IMAGE_DIGEST="${AMD64}"
+  export MOCK_REPO_DIGESTS="docker.io/library/alpine@${INDEX} docker.io/library/alpine@${AMD64}"
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${INDEX} (multi-platform index)"* ]] || return 1
+  [[ "$output" == *"               ${AMD64} (linux/amd64 image)"* ]] || return 1
+}
+
+@test "mismatch, podman: where the platform's own digest could not be the pin, only the index is given" {
+  export IMAGE_BUILD_COMMAND="podman"
+  export MOCK_IMAGE_DIGEST="${AMD64}"
+  export MOCK_REPO_DIGESTS="docker.io/library/alpine@${AMD64} docker.io/library/alpine@${INDEX}"
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64" "false"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${INDEX} (multi-platform index)"* ]] || return 1
+  [[ "$output" != *"${AMD64}"* ]] || return 1
+}
+
+@test "mismatch, podman: a tag with no index is one image, said to be the platform's" {
+  export IMAGE_BUILD_COMMAND="podman"
+  export MOCK_IMAGE_DIGEST="${AMD64}"
+  export MOCK_REPO_DIGESTS="docker.io/library/alpine@${AMD64}"
+  # The same whether or not the platform's own digest could be the pin: it is
+  # the only digest there is
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64" "false"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${AMD64} (linux/amd64 image)"* ]] || return 1
+  [[ "$output" != *"multi-platform index"* ]] || return 1
+}
+
+@test "mismatch, podman: an image known by more than one index does not say which the tag names, so none is given" {
+  export IMAGE_BUILD_COMMAND="podman"
+  export MOCK_IMAGE_DIGEST="${AMD64}"
+  export MOCK_REPO_DIGESTS="docker.io/library/alpine@${AMD64} docker.io/library/alpine@${INDEX} mirror.example.com/alpine@${ARM64}"
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"  Pinned:      ${OTHER}"* ]] || return 1
+  [[ "$output" != *"Tag is now"* ]] || return 1
+  [[ "$output" == *"The tag has moved or the digest is wrong"* ]] || return 1
+}
+
+@test "mismatch, podman: the same index under two names is still the one index" {
+  export IMAGE_BUILD_COMMAND="podman"
+  export MOCK_IMAGE_DIGEST="${AMD64}"
+  export MOCK_REPO_DIGESTS="docker.io/library/alpine@${INDEX} mirror.example.com/alpine@${INDEX} docker.io/library/alpine@${AMD64}"
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${INDEX} (multi-platform index)"* ]] || return 1
+}
+
+@test "mismatch, containerd: says the index and the platform's own image" {
+  export MOCK_STORE="containerd"
+  export MOCK_TAG_ID="${INDEX}"
+  export MOCK_PLATFORM_ID="${AMD64}"
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"does not resolve to the pinned digest (containerd image store)"* ]] || return 1
+  [[ "$output" == *"  Pinned:      ${OTHER}"* ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${INDEX} (multi-platform index)"* ]] || return 1
+  [[ "$output" == *"               ${AMD64} (linux/amd64 image)"* ]] || return 1
+}
+
+@test "mismatch, containerd: a tag with no index is one image, said to be the platform's" {
+  export MOCK_STORE="containerd"
+  export MOCK_TAG_ID="${AMD64}"
+  export MOCK_PLATFORM_ID="${AMD64}"
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${AMD64} (linux/amd64 image)"* ]] || return 1
+  [[ "$output" != *"multi-platform index"* ]] || return 1
+}
+
+@test "mismatch, classic: the store is not asked what the tag is now, so the pin alone is given" {
+  export MOCK_TAG_ID="sha256:config"
+  export MOCK_PIN_ID="sha256:otherconfig"
+  run verify_digest_matches_tag "docker.io/library/alpine:3.21.3" "${OTHER}" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"does not resolve to the pinned digest (classic image store)"* ]] || return 1
+  [[ "$output" == *"  Pinned:      ${OTHER}"* ]] || return 1
+  [[ "$output" != *"Tag is now"* ]] || return 1
+  [[ "$output" == *"The tag has moved or the digest is wrong"* ]] || return 1
+}
+
+# =============================================================================
+# verify_dockerfile_from_digests - which digests a mismatch can offer, by what
+# the build is for and where the FROM gets its platform
+# =============================================================================
+
+# A tag that has moved on from the pin every FROM below carries (OTHER), in a
+# podman store
+moved_tag() {
+  export IMAGE_BUILD_COMMAND="podman"
+  export MOCK_IMAGE_DIGEST="${AMD64}"
+  export MOCK_REPO_DIGESTS="docker.io/library/alpine@${AMD64} docker.io/library/alpine@${INDEX}"
+}
+
+@test "dockerfile mismatch: a build for several platforms is offered the index alone for a FROM that follows the platform being built" {
+  moved_tag
+  write_dockerfile << 'EOF'
+FROM alpine:3.21.3@sha256:757d680068d77be46fd1ea20fb21db16f150468c5e7079a08a2e4705aec096ac
+FROM --platform=$TARGETPLATFORM alpine:3.21.3@sha256:757d680068d77be46fd1ea20fb21db16f150468c5e7079a08a2e4705aec096ac AS again
+EOF
+  run verify_dockerfile_from_digests "${WORK}/Dockerfile" "linux/amd64" "linux/amd64,linux/arm64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$(grep -c "Tag is now:  ${INDEX} (multi-platform index)" <<< "$output")" -eq 2 ]] || return 1
+  [[ "$output" != *"${AMD64}"* ]] || return 1
+}
+
+@test "dockerfile mismatch: a build for one platform is offered the platform's own image too" {
+  moved_tag
+  write_dockerfile << 'EOF'
+FROM alpine:3.21.3@sha256:757d680068d77be46fd1ea20fb21db16f150468c5e7079a08a2e4705aec096ac
+EOF
+  run verify_dockerfile_from_digests "${WORK}/Dockerfile" "linux/amd64" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${INDEX} (multi-platform index)"* ]] || return 1
+  [[ "$output" == *"               ${AMD64} (linux/amd64 image)"* ]] || return 1
+
+  # And so is a caller that says nothing of what else the build is for
+  run verify_dockerfile_from_digests "${WORK}/Dockerfile" "linux/amd64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"               ${AMD64} (linux/amd64 image)"* ]] || return 1
+}
+
+@test "dockerfile mismatch: a FROM with a platform of its own is offered that platform's image, whatever the build is for" {
+  moved_tag
+  write_dockerfile << 'EOF'
+FROM --platform=linux/amd64 alpine:3.21.3@sha256:757d680068d77be46fd1ea20fb21db16f150468c5e7079a08a2e4705aec096ac
+EOF
+  run verify_dockerfile_from_digests "${WORK}/Dockerfile" "linux/arm64" "linux/amd64,linux/arm64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"Digest mismatch for linux/amd64:"* ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${INDEX} (multi-platform index)"* ]] || return 1
+  [[ "$output" == *"               ${AMD64} (linux/amd64 image)"* ]] || return 1
+}
+
+@test "dockerfile mismatch: a FROM for the build host is offered the host platform's image, whatever the build is for" {
+  moved_tag
+  local host
+  host=$(build_host_platform)
+  [[ -n "${host}" ]] || skip "host arch $(uname -m) has no linux platform mapping"
+  write_dockerfile << 'EOF'
+FROM --platform=$BUILDPLATFORM alpine:3.21.3@sha256:757d680068d77be46fd1ea20fb21db16f150468c5e7079a08a2e4705aec096ac
+EOF
+  run verify_dockerfile_from_digests "${WORK}/Dockerfile" "linux/riscv64" "linux/amd64,linux/arm64"
+  [[ "$status" -eq 1 ]] || return 1
+  [[ "$output" == *"  Tag is now:  ${INDEX} (multi-platform index)"* ]] || return 1
+  [[ "$output" == *"               ${AMD64} (${host} image)"* ]] || return 1
 }
 
 # =============================================================================
