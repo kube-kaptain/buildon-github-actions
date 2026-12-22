@@ -10,9 +10,13 @@ inputs:
     description: 'Build output directory (relative)'
     required: false
     default: 'kaptain-out'
-  # Docker push image list file path
+  # Docker push list file paths: the images, and the multi-arch names pushed as
+  # manifest lists
   docker-push-image-list-file:
     description: 'Path to file listing image URIs for docker-push-all (set by docker-registry-logins)'
+    required: true
+  docker-push-manifest-list-file:
+    description: 'Path to file listing manifest list URIs for docker-push-all (set by docker-registry-logins)'
     required: true
   # Manifests source
   manifests-sub-path:
@@ -235,6 +239,7 @@ runs:
         VERSION: ${{ inputs.version }}
         OUTPUT_SUB_PATH: ${{ inputs.output-sub-path }}
         DOCKER_PUSH_IMAGE_LIST_FILE: ${{ inputs.docker-push-image-list-file }}
+        DOCKER_PUSH_MANIFEST_LIST_FILE: ${{ inputs.docker-push-manifest-list-file }}
         MANIFESTS_REPO_PROVIDER_TYPE: ${{ inputs.manifests-repo-provider-type }}
         MANIFESTS_ZIP_SUB_PATH: ${{ inputs.manifests-zip-sub-path }}
         MANIFESTS_ZIP_FILE_NAME: ${{ inputs.manifests-zip-file-name }}

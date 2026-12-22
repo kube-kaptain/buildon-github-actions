@@ -154,6 +154,18 @@ run_logins() {
   assert_docker_called "login ghcr.io -u test-user --password-stdin"
 }
 
+@test "docker-registry-logins: sets up the two push list files for the steps that follow, side by side" {
+  export DOCKER_REGISTRY_LOGINS='{"ghcr.io":{"type":"github-token","token":"test-token","actor":"test-user"}}'
+
+  run_logins
+
+  [ "$status" -eq 0 ]
+  assert_var_equals "DOCKER_PUSH_IMAGE_LIST_FILE" "${OUTPUT_SUB_PATH}/docker-push-all/image-uris"
+  assert_var_equals "DOCKER_PUSH_MANIFEST_LIST_FILE" "${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris"
+  [ -d "${OUTPUT_SUB_PATH}/docker-push-all" ]
+  grep -qx "DOCKER_PUSH_MANIFEST_LIST_FILE=${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris" "${GITHUB_OUTPUT}"
+}
+
 @test "docker-registry-logins: github-token fails without token in config" {
   export DOCKER_REGISTRY_LOGINS='{"ghcr.io":{"type":"github-token","token":"","actor":"test-user"}}'
 

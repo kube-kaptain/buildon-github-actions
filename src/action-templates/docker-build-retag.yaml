@@ -51,6 +51,7 @@ runs:
         BUILD_PLATFORM: github-actions
         BUILD_PLATFORM_LOG_PROVIDER: github-actions
         DOCKER_PUSH_IMAGE_LIST_FILE: ${{ inputs.docker-push-image-list-file }}
+        DOCKER_PUSH_MANIFEST_LIST_FILE: ${{ inputs.docker-push-manifest-list-file }}
         DOCKER_SOURCE_REGISTRY: ${{ inputs.docker-source-registry }}
         DOCKER_SOURCE_NAMESPACE: ${{ inputs.docker-source-namespace }}
         DOCKER_SOURCE_IMAGE_NAME: ${{ inputs.docker-source-image-name }}

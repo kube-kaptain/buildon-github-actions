@@ -20,6 +20,7 @@
     docker-target-registry: ${{ steps.kpm.outputs.DOCKER_TARGET_REGISTRY }}
     docker-target-namespace: ${{ steps.kpm.outputs.DOCKER_TARGET_NAMESPACE }}
     docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+    docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
     manifests-repo-provider-type: ${{ steps.kpm.outputs.MANIFESTS_REPO_PROVIDER_TYPE }}
     image-build-command: ${{ steps.validate-tooling.outputs.IMAGE_BUILD_COMMAND }}
     output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}

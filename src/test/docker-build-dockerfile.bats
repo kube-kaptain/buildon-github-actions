@@ -48,6 +48,7 @@ set_required_env() {
   export DOCKERFILE_SUB_PATH="$TEST_DIR"
   export OUTPUT_SUB_PATH="$OUTPUT_DIR"
   export DOCKER_PUSH_IMAGE_LIST_FILE="${OUTPUT_SUB_PATH}/docker-push-all/image-uris"
+  export DOCKER_PUSH_MANIFEST_LIST_FILE="${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris"
   mkdir -p "$(dirname "$DOCKER_PUSH_IMAGE_LIST_FILE")"
   export DOCKERFILE_SQUASH="no"
   export IMAGE_BUILD_COMMAND="docker"
@@ -119,6 +120,7 @@ set_required_env() {
   export DOCKER_TAG="1.0.0"
   export DOCKERFILE_SUB_PATH="$TEST_DIR"
   export DOCKER_PUSH_IMAGE_LIST_FILE="$OUTPUT_DIR/docker-push-all/image-uris"
+  export DOCKER_PUSH_MANIFEST_LIST_FILE="$OUTPUT_DIR/docker-push-all/manifest-uris"
   mkdir -p "$(dirname "$DOCKER_PUSH_IMAGE_LIST_FILE")"
 
   run "$SCRIPTS_DIR/docker-build-dockerfile"

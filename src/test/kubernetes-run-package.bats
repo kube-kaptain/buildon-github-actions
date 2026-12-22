@@ -47,6 +47,7 @@ setup() {
   export DOCKER_IMAGE_NAME="run-env-test"
   export DOCKER_TAG="1.0.0"
   export DOCKER_PUSH_IMAGE_LIST_FILE="${TEST_DIR}/image-uris"
+  export DOCKER_PUSH_MANIFEST_LIST_FILE="${TEST_DIR}/manifest-uris"
   : > "${DOCKER_PUSH_IMAGE_LIST_FILE}"
   write_secret_encryption_files "${TEST_DIR}" age
   export SECRETS_SUB_PATH="src/secrets"

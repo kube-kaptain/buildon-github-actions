@@ -15,12 +15,13 @@
 # and the same code path covers docker and podman.
 #
 # Inputs (environment variables):
-#   DOCKER_PUSH_TARGETS         - JSON array of targets [{registry, namespace?}] (required)
-#   DOCKER_TARGET_REGISTRY      - Primary registry that prefixes all source URIs (required)
-#   DOCKER_TARGET_NAMESPACE     - Primary namespace (optional)
-#   DOCKER_PUSH_IMAGE_LIST_FILE - Path to image URIs file (required, from docker-registry-logins)
-#   IMAGE_BUILD_COMMAND         - Container runtime: docker or podman (required, from validate-tooling)
-#   BUILD_MODE                  - build_server | local (required)
+#   DOCKER_PUSH_TARGETS            - JSON array of targets [{registry, namespace?}] (required)
+#   DOCKER_TARGET_REGISTRY         - Primary registry that prefixes all source URIs (required)
+#   DOCKER_TARGET_NAMESPACE        - Primary namespace (optional)
+#   DOCKER_PUSH_IMAGE_LIST_FILE    - Path to image URIs file (required, from docker-registry-logins)
+#   DOCKER_PUSH_MANIFEST_LIST_FILE - Path to manifest list URIs file (required, from docker-registry-logins)
+#   IMAGE_BUILD_COMMAND            - Container runtime: docker or podman (required, from validate-tooling)
+#   BUILD_MODE                     - build_server | local (required)
 #
 # Each target in the JSON array:
 #   registry  - Target registry (required)
@@ -115,7 +116,6 @@ main() {
 
   local images_count=0
   local manifests_count=0
-  local manifest_uris_file="${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris"
 
   # === Retag images from image-uris ===
   # If we got this far, push targets are configured and earlier build steps
@@ -155,11 +155,11 @@ main() {
 
   # === Retag manifest lists from manifest-uris ===
   local manifest_uris=()
-  if [[ -f "${manifest_uris_file}" ]]; then
+  if [[ -f "${DOCKER_PUSH_MANIFEST_LIST_FILE}" ]]; then
     while IFS= read -r line; do
       [[ -z "${line}" ]] && continue
       manifest_uris+=("${line}")
-    done < "${manifest_uris_file}"
+    done < "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
   fi
 
   if [[ "${#manifest_uris[@]}" -gt 0 ]]; then
@@ -174,7 +174,7 @@ main() {
         target_manifest_uri=$(build_target_uri "${name_tag}" "${registries[${i}]}" "${namespaces[${i}]}")
         log "Creating manifest: ${source_manifest_uri} -> ${target_manifest_uri}"
         create_local_manifest_if_supported "${target_manifest_uri}"
-        echo "${target_manifest_uri}" >> "${manifest_uris_file}"
+        echo "${target_manifest_uri}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
         manifests_count=$((manifests_count + 1))
       done
     done

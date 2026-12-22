@@ -20,7 +20,8 @@
 #   OUTPUT_SUB_PATH - Build output directory (default: kaptain-out)
 #
 # Outputs:
-#   DOCKER_PUSH_IMAGE_LIST_FILE - Path to file listing image URIs for docker-push-all
+#   DOCKER_PUSH_IMAGE_LIST_FILE    - Path to file listing image URIs for docker-push-all
+#   DOCKER_PUSH_MANIFEST_LIST_FILE - Path to file listing manifest list URIs for docker-push-all
 #
 set -euo pipefail
 
@@ -292,10 +293,13 @@ main() {
   # Validate all secrets exist before attempting any logins
   validate_all_secrets || exit 1
 
-  # Set up the push image list file for all downstream build/tag steps
+  # Set up the push list files for all downstream build/tag steps: the images
+  # to push, and beside them the multi-arch names to push as manifest lists
   DOCKER_PUSH_IMAGE_LIST_FILE="${OUTPUT_SUB_PATH}/docker-push-all/image-uris"
-  mkdir -p "$(dirname "${DOCKER_PUSH_IMAGE_LIST_FILE}")"
+  DOCKER_PUSH_MANIFEST_LIST_FILE="${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris"
+  mkdir -p "$(dirname "${DOCKER_PUSH_IMAGE_LIST_FILE}")" "$(dirname "${DOCKER_PUSH_MANIFEST_LIST_FILE}")"
   output_var "DOCKER_PUSH_IMAGE_LIST_FILE" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+  output_var "DOCKER_PUSH_MANIFEST_LIST_FILE" "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
 
   # Get list of registries
   local registries

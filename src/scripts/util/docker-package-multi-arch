@@ -18,14 +18,15 @@
 #   base-image-uri - Image URI without arch suffix (e.g., registry/name:tag)
 #
 # Required environment variables:
-#   VERSION                     - Version (from versions-and-naming)
-#   PROJECT_NAME                - Project name (from versions-and-naming)
-#   DOCKER_PUSH_IMAGE_LIST_FILE - Path to image URIs file (required)
-#   IMAGE_BUILD_COMMAND         - Container runtime (required)
+#   VERSION                        - Version (from versions-and-naming)
+#   PROJECT_NAME                   - Project name (from versions-and-naming)
+#   DOCKER_PUSH_IMAGE_LIST_FILE    - Path to image URIs file (required)
+#   DOCKER_PUSH_MANIFEST_LIST_FILE - Path to manifest list URIs file (required)
+#   IMAGE_BUILD_COMMAND            - Container runtime (required)
 #
 # Optional environment variables:
-#   PACKAGE_BASE_IMAGE          - Base image (default: scratch)
-#   OUTPUT_SUB_PATH             - Build output directory (default: kaptain-out)
+#   PACKAGE_BASE_IMAGE             - Base image (default: scratch)
+#   OUTPUT_SUB_PATH                - Build output directory (default: kaptain-out)
 #
 set -euo pipefail
 
@@ -53,9 +54,6 @@ content_dir="${1:?Usage: docker-package-multi-arch <content-dir> <base-image-uri
 base_image_uri="${2:?Usage: docker-package-multi-arch <content-dir> <base-image-uri>}"
 
 PACKAGE_BASE_IMAGE="${PACKAGE_BASE_IMAGE:-scratch}"
-# Beside the image list, not under OUTPUT_SUB_PATH: a caller that relocates
-# OUTPUT_SUB_PATH (the deploy-manifests block) still feeds the one docker-push-all.
-MANIFEST_URIS_FILE="$(dirname "${DOCKER_PUSH_IMAGE_LIST_FILE}")/manifest-uris"
 
 # Both architectures, always
 PLATFORMS=("linux/amd64" "linux/arm64")
@@ -137,8 +135,7 @@ for platform in "${PLATFORMS[@]}"; do
 done
 
 # Register base URI for manifest list creation
-mkdir -p "$(dirname "${MANIFEST_URIS_FILE}")"
-echo "${base_image_uri}" >> "${MANIFEST_URIS_FILE}"
+echo "${base_image_uri}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
 log "Registered manifest: ${base_image_uri}"
 
 create_local_manifest_if_supported "${base_image_uri}"

@@ -315,8 +315,6 @@ main() {
   if [[ "${DOCKER_PLATFORM}" == *,* ]]; then
     # === Multi-platform build ===
     IFS=',' read -ra platforms <<< "${DOCKER_PLATFORM}"
-    local manifest_uris_file="${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris"
-    mkdir -p "$(dirname "${manifest_uris_file}")"
 
     # Confirm base target doesn't exist before building any arch (fail fast)
     confirm_target_image_doesnt_exist "${TARGET_IMAGE_FULL_URI}" || exit 1
@@ -353,7 +351,7 @@ main() {
     done
 
     # Register base URI for manifest list creation during push
-    echo "${TARGET_IMAGE_FULL_URI}" >> "${manifest_uris_file}"
+    echo "${TARGET_IMAGE_FULL_URI}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
 
     create_local_manifest_if_supported "${TARGET_IMAGE_FULL_URI}"
 

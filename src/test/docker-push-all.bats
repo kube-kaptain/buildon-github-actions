@@ -14,6 +14,7 @@ setup() {
   export GITHUB_OUTPUT="${TEST_DIR}/output"
   export OUTPUT_SUB_PATH="${TEST_DIR}/target"
   export DOCKER_PUSH_IMAGE_LIST_FILE="${OUTPUT_SUB_PATH}/docker-push-all/image-uris"
+  export DOCKER_PUSH_MANIFEST_LIST_FILE="${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris"
   mkdir -p "${OUTPUT_SUB_PATH}/docker-push-all"
 }
 

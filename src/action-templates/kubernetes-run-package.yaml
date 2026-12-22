@@ -78,6 +78,7 @@ runs:
         DOCKER_TARGET_REGISTRY: ${{ inputs.docker-target-registry }}
         DOCKER_TARGET_NAMESPACE: ${{ inputs.docker-target-namespace }}
         DOCKER_PUSH_IMAGE_LIST_FILE: ${{ inputs.docker-push-image-list-file }}
+        DOCKER_PUSH_MANIFEST_LIST_FILE: ${{ inputs.docker-push-manifest-list-file }}
         IMAGE_BUILD_COMMAND: ${{ inputs.image-build-command }}
         SECRETS_SUB_PATH: ${{ inputs.secrets-sub-path }}
         ENV_DEPLOY_MODE: ${{ inputs.env-deploy-mode }}

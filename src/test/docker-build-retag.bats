@@ -15,6 +15,7 @@ setup() {
   local base_dir=$(create_test_dir "docker-retag")
   export GITHUB_OUTPUT="$base_dir/output"
   export DOCKER_PUSH_IMAGE_LIST_FILE="$base_dir/target/docker-push-all/image-uris"
+  export DOCKER_PUSH_MANIFEST_LIST_FILE="$base_dir/target/docker-push-all/manifest-uris"
   mkdir -p "$(dirname "$DOCKER_PUSH_IMAGE_LIST_FILE")"
 }
 

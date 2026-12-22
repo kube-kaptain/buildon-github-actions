@@ -73,6 +73,7 @@ runs:
         REPOSITORY_NAME: ${{ inputs.repository-name }}
         OUTPUT_SUB_PATH: ${{ inputs.output-sub-path }}
         DOCKER_PUSH_IMAGE_LIST_FILE: ${{ inputs.docker-push-image-list-file }}
+        DOCKER_PUSH_MANIFEST_LIST_FILE: ${{ inputs.docker-push-manifest-list-file }}
         IMAGE_BUILD_COMMAND: ${{ inputs.image-build-command }}
         # Docker build options
         DOCKERFILE_SQUASH: ${{ inputs.dockerfile-squash }}

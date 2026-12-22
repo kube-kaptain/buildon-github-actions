@@ -19,4 +19,5 @@
     project-name: ${{ steps.versions.outputs.project-name }}
     output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}
     docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+    docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
     image-build-command: ${{ steps.validate-tooling.outputs.IMAGE_BUILD_COMMAND }}

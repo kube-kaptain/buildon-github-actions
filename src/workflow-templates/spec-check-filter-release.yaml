@@ -221,6 +221,7 @@ jobs:
           dockerfile-no-cache: ${{ steps.kpm.outputs.DOCKERFILE_NO_CACHE }}
           output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
           token-delimiter-style: ${{ steps.kpm.outputs.TOKEN_DELIMITER_STYLE }}
           token-name-style: ${{ steps.kpm.outputs.TOKEN_NAME_STYLE }}
           token-name-validation: ${{ steps.kpm.outputs.TOKEN_NAME_VALIDATION }}

@@ -9,8 +9,9 @@
 # one fails, then reports failures and exits non-zero.
 #
 # Inputs (environment variables):
-#   DOCKER_PUSH_IMAGE_LIST_FILE - Path to image URIs file (required, from docker-registry-logins)
-#   IS_RELEASE      - "true" to push, "false" to skip (default: false)
+#   DOCKER_PUSH_IMAGE_LIST_FILE    - Path to image URIs file (required, from docker-registry-logins)
+#   DOCKER_PUSH_MANIFEST_LIST_FILE - Path to manifest list URIs file (required, from docker-registry-logins)
+#   IS_RELEASE                     - "true" to push, "false" to skip (default: false)
 #
 # Outputs:
 #   IMAGES_PUSHED - Number of images successfully pushed
@@ -96,8 +97,7 @@ main() {
   # Podman: manifests were created locally during the build step — just push.
   #         Fail if missing (upstream bug or custom build issue).
   # Docker: manifests can't be created locally — create now (images are pushed).
-  local manifest_uris_file="${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris"
-  if [[ -f "${manifest_uris_file}" ]] && [[ -s "${manifest_uris_file}" ]]; then
+  if [[ -f "${DOCKER_PUSH_MANIFEST_LIST_FILE}" ]] && [[ -s "${DOCKER_PUSH_MANIFEST_LIST_FILE}" ]]; then
     log ""
     log "=== Pushing manifest lists ==="
     while IFS= read -r manifest_uri; do
@@ -156,7 +156,7 @@ main() {
           failed_uris="${failed_uris}  ${manifest_uri} (manifest push failed)"$'\n'
         fi
       fi
-    done < "${manifest_uris_file}"
+    done < "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
   fi
 
   output_var "IMAGES_PUSHED" "${pushed}"

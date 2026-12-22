@@ -21,6 +21,7 @@
 #   DOCKER_TARGET_REGISTRY / _NAMESPACE       - Image naming (required)
 #   DOCKER_IMAGE_NAME / DOCKER_TAG            - Image naming (required)
 #   DOCKER_PUSH_IMAGE_LIST_FILE               - URI accumulation (required)
+#   DOCKER_PUSH_MANIFEST_LIST_FILE            - Multi-arch name accumulation (required)
 #   DOCKER_PLATFORM                           - Deploy image platform(s); comma list
 #                                               for multi-arch
 #   ENV_ENVIRONMENT_DEPLOY_BASE_IMAGE_*       - Composed FROM
@@ -83,6 +84,7 @@ DOCKER_TARGET_NAMESPACE="${DOCKER_TARGET_NAMESPACE:?DOCKER_TARGET_NAMESPACE is r
 DOCKER_IMAGE_NAME="${DOCKER_IMAGE_NAME:?DOCKER_IMAGE_NAME is required}"
 DOCKER_TAG="${DOCKER_TAG:?DOCKER_TAG is required}"
 DOCKER_PUSH_IMAGE_LIST_FILE="${DOCKER_PUSH_IMAGE_LIST_FILE:?DOCKER_PUSH_IMAGE_LIST_FILE is required - set by docker-registry-logins}"
+DOCKER_PUSH_MANIFEST_LIST_FILE="${DOCKER_PUSH_MANIFEST_LIST_FILE:?DOCKER_PUSH_MANIFEST_LIST_FILE is required - set by docker-registry-logins}"
 
 BUILD_KIND="${BUILD_KIND:?BUILD_KIND is required (published by load-final-kaptainpm-yaml)}"
 ENVIRONMENT_TYPE="env"
@@ -312,8 +314,6 @@ step_deploy_image() {
   if [[ "${DOCKER_PLATFORM}" == *,* ]]; then
     local platforms platform arch_uri
     IFS=',' read -ra platforms <<< "${DOCKER_PLATFORM}"
-    local manifest_uris_file="${OUTPUT_SUB_PATH}/docker-push-all/manifest-uris"
-    mkdir -p "$(dirname "${manifest_uris_file}")"
     confirm_target_image_doesnt_exist "${DEPLOY_IMAGE_URI}" || exit 1
     for platform in "${platforms[@]}"; do
       arch_uri="${DEPLOY_IMAGE_URI}-${platform//\//-}"
@@ -323,7 +323,7 @@ step_deploy_image() {
       echo "${arch_uri}" >> "${DOCKER_PUSH_IMAGE_LIST_FILE}"
       log "  Built and queued for push: ${arch_uri}"
     done
-    echo "${DEPLOY_IMAGE_URI}" >> "${manifest_uris_file}"
+    echo "${DEPLOY_IMAGE_URI}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
     create_local_manifest_if_supported "${DEPLOY_IMAGE_URI}"
   else
     "${IMAGE_BUILD_COMMAND}" build --platform "${DOCKER_PLATFORM}" -t "${DEPLOY_IMAGE_URI}" "${DEPLOY_CONTEXT_DIR}"

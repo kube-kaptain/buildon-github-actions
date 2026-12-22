@@ -35,9 +35,13 @@ inputs:
   vendor-helm-rendered-use-project-name-as-fullname-override:
     description: 'Pass --set fullnameOverride=<project-name> to helm template (default true)'
     required: false
-  # Docker push image list file path
+  # Docker push list file paths: the images, and the multi-arch names pushed as
+  # manifest lists
   docker-push-image-list-file:
     description: 'Path to file listing image URIs for docker-push-all (set by docker-registry-logins)'
+    required: true
+  docker-push-manifest-list-file:
+    description: 'Path to file listing manifest list URIs for docker-push-all (set by docker-registry-logins)'
     required: true
   # Container runtime
   image-build-command:
@@ -128,6 +132,7 @@ runs:
         REPOSITORY_NAME: ${{ github.event.repository.name }}
         OUTPUT_SUB_PATH: ${{ inputs.output-sub-path }}
         DOCKER_PUSH_IMAGE_LIST_FILE: ${{ inputs.docker-push-image-list-file }}
+        DOCKER_PUSH_MANIFEST_LIST_FILE: ${{ inputs.docker-push-manifest-list-file }}
         VENDOR_HELM_RENDERED_REPO_URL: ${{ inputs.vendor-helm-rendered-repo-url }}
         VENDOR_HELM_RENDERED_CHART_NAME: ${{ inputs.vendor-helm-rendered-chart-name }}
         VENDOR_HELM_RENDERED_OCI_CHART: ${{ inputs.vendor-helm-rendered-oci-chart }}

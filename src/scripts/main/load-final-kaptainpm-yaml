@@ -786,10 +786,17 @@ relocate_output_dir() {
     mkdir -p "${to}"
   fi
 
-  # Only a local run gets here with it set: CI reads the post-loader logins
-  # step's value. Re-pointed so the steps before that run find their list.
+  # The logins step runs twice: once before this step and once after it. In a
+  # local run the first has already exported the two push list paths, under
+  # the dir the build started with, which has just been moved. Point them at
+  # the new dir, for the steps that run before the second logins step sets
+  # them again. In CI they are never set here: its steps take the second
+  # logins step's outputs.
   if [[ -n "${DOCKER_PUSH_IMAGE_LIST_FILE:-}" && "${DOCKER_PUSH_IMAGE_LIST_FILE}" == "${from}/"* ]]; then
     output_var "DOCKER_PUSH_IMAGE_LIST_FILE" "${to}/${DOCKER_PUSH_IMAGE_LIST_FILE#"${from}"/}" > /dev/null
+  fi
+  if [[ -n "${DOCKER_PUSH_MANIFEST_LIST_FILE:-}" && "${DOCKER_PUSH_MANIFEST_LIST_FILE}" == "${from}/"* ]]; then
+    output_var "DOCKER_PUSH_MANIFEST_LIST_FILE" "${to}/${DOCKER_PUSH_MANIFEST_LIST_FILE#"${from}"/}" > /dev/null
   fi
 }
 

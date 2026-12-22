@@ -295,6 +295,7 @@ jobs:
           # Build output
           output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
 
           # Docker registry logins
           docker-registry-logins: ${{ steps.kpm.outputs.DOCKER_REGISTRY_LOGINS }}
@@ -665,6 +666,7 @@ jobs:
           # Build output
           output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
 
           # Docker registry logins
           docker-registry-logins: ${{ steps.kpm.outputs.DOCKER_REGISTRY_LOGINS }}
@@ -977,6 +979,7 @@ jobs:
           # Build output
           output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
 
           # Docker registry logins
           docker-registry-logins: ${{ steps.kpm.outputs.DOCKER_REGISTRY_LOGINS }}
@@ -1320,6 +1323,7 @@ jobs:
           project-name: ${{ steps.versions.outputs.project-name }}
           output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
           image-build-command: ${{ steps.validate-tooling.outputs.IMAGE_BUILD_COMMAND }}
           docker-platform: ${{ steps.kpm.outputs.DOCKER_PLATFORM }}
       - name: Pass check - Release Change Data OCI Package
@@ -1351,6 +1355,7 @@ jobs:
         uses: $/src/actions/docker-multi-tag
         with:
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
           docker-push-targets: ${{ steps.kpm.outputs.DOCKER_PUSH_TARGETS }}
           docker-target-registry: ${{ steps.kpm.outputs.DOCKER_TARGET_REGISTRY }}
           docker-target-namespace: ${{ steps.kpm.outputs.DOCKER_TARGET_NAMESPACE }}
@@ -1392,6 +1397,7 @@ jobs:
           # Build output
           output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
 
           # Docker registry logins
           docker-registry-logins: ${{ steps.kpm.outputs.DOCKER_REGISTRY_LOGINS }}
@@ -1769,6 +1775,7 @@ jobs:
         uses: $/src/actions/docker-push-all
         with:
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
           is-release: ${{ steps.versions.outputs.is-release }}
           image-build-command: ${{ steps.validate-tooling.outputs.IMAGE_BUILD_COMMAND }}
           docker-platform: ${{ steps.kpm.outputs.DOCKER_PLATFORM }}
@@ -1888,6 +1895,7 @@ jobs:
           # Build output
           output-sub-path: ${{ steps.kpm.outputs.OUTPUT_SUB_PATH }}
           docker-push-image-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-image-list-file }}
+          docker-push-manifest-list-file: ${{ steps.docker-registry-logins.outputs.docker-push-manifest-list-file }}
 
           # Docker registry logins
           docker-registry-logins: ${{ steps.kpm.outputs.DOCKER_REGISTRY_LOGINS }}

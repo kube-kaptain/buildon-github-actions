@@ -1045,12 +1045,13 @@ spec:
 EOF2
 }
 
-@test "output dir: earlier steps' output moves into the configured dir, push list and deferred tokens with it" {
+@test "output dir: earlier steps' output moves into the configured dir, push lists and deferred tokens with it" {
   write_pm_output_sub_path custom-out
   mkdir -p "${TEST_DIR}/kaptain-out/earlier-step" "${TEST_DIR}/kaptain-out/docker-push-all"
   printf 'x' > "${TEST_DIR}/kaptain-out/earlier-step/file"
   : > "${TEST_DIR}/kaptain-out/docker-push-all/image-uris"
   export DOCKER_PUSH_IMAGE_LIST_FILE="kaptain-out/docker-push-all/image-uris"
+  export DOCKER_PUSH_MANIFEST_LIST_FILE="kaptain-out/docker-push-all/manifest-uris"
   # kaptain-init runs before the configured dir is known, so it records into
   # the dir the build started with
   append_scalar BUILD_MODE "build_server"
@@ -1061,8 +1062,9 @@ EOF2
   [[ ! -e "${TEST_DIR}/kaptain-out" ]] || return 1
   assert_github_output "OUTPUT_SUB_PATH" "custom-out"
 
-  # The push list path follows the move
+  # The push list paths follow the move
   assert_github_output "DOCKER_PUSH_IMAGE_LIST_FILE" "custom-out/docker-push-all/image-uris"
+  assert_github_output "DOCKER_PUSH_MANIFEST_LIST_FILE" "custom-out/docker-push-all/manifest-uris"
   [[ -f "${TEST_DIR}/custom-out/docker-push-all/image-uris" ]] || return 1
 
   # The replay finds tokens kaptain-init deferred before the configured dir was known

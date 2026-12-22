@@ -8,14 +8,15 @@
 # then delegates to docker-package-multi-arch for multi-architecture builds.
 #
 # Inputs (environment variables):
-#   VERSION                    - Release version (from versions-and-naming)
-#   DOCKER_TAG                 - Docker tag (from versions-and-naming)
-#   DOCKER_IMAGE_NAME          - Docker image name (from versions-and-naming)
-#   DOCKER_TARGET_REGISTRY     - Target registry (from load-final-kaptainpm-yaml)
-#   DOCKER_TARGET_NAMESPACE     - Target namespace (from load-final-kaptainpm-yaml, optional)
-#   OUTPUT_SUB_PATH            - Build output directory (default: kaptain-out)
-#   DOCKER_PUSH_IMAGE_LIST_FILE - Path to push list file (from docker-registry-logins)
-#   IMAGE_BUILD_COMMAND        - Container runtime (podman or docker)
+#   VERSION                        - Release version (from versions-and-naming)
+#   DOCKER_TAG                     - Docker tag (from versions-and-naming)
+#   DOCKER_IMAGE_NAME              - Docker image name (from versions-and-naming)
+#   DOCKER_TARGET_REGISTRY         - Target registry (from load-final-kaptainpm-yaml)
+#   DOCKER_TARGET_NAMESPACE        - Target namespace (from load-final-kaptainpm-yaml, optional)
+#   OUTPUT_SUB_PATH                - Build output directory (default: kaptain-out)
+#   DOCKER_PUSH_IMAGE_LIST_FILE    - Path to push list file (from docker-registry-logins)
+#   DOCKER_PUSH_MANIFEST_LIST_FILE - Path to manifest list file (from docker-registry-logins)
+#   IMAGE_BUILD_COMMAND            - Container runtime (podman or docker)
 #
 set -euo pipefail
 

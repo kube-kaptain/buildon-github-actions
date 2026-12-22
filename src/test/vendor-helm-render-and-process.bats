@@ -1420,6 +1420,7 @@ run_retag() {
   export DOCKER_IMAGE_NAME="test-chart"
   export DOCKER_TARGET_REGISTRY="ghcr.io"
   export DOCKER_PUSH_IMAGE_LIST_FILE="${TEST_DIR}/image-uris"
+  export DOCKER_PUSH_MANIFEST_LIST_FILE="${TEST_DIR}/manifest-uris"
   export BUILD_MODE="local"
   run_script
 }
