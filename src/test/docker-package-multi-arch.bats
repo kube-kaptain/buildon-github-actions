@@ -32,6 +32,22 @@ teardown() {
   :
 }
 
+# The suffix of the per-arch image for this host, as the stand-in prefers it
+host_suffix() {
+  case "$(uname -m)" in
+    aarch64|arm64) echo "linux-arm64" ;;
+    *)             echo "linux-amd64" ;;
+  esac
+}
+
+# The suffix of the other per-arch image
+other_suffix() {
+  case "$(host_suffix)" in
+    linux-arm64) echo "linux-amd64" ;;
+    *)           echo "linux-arm64" ;;
+  esac
+}
+
 # === Basic functionality ===
 
 @test "builds both architectures" {
@@ -252,4 +268,141 @@ teardown() {
   [ "$status" -eq 0 ]
   assert_docker_called "manifest create ghcr.io/test/my-repo:1.0.0-rcd"
   [ "$(cat "${DOCKER_PUSH_MANIFEST_LIST_FILE}")" = "ghcr.io/test/my-repo:1.0.0-rcd" ]
+}
+
+# === Docker has no local manifest list: a local build's stand-in ===
+
+# The mock docker, but with no image whose name ends in one of the given
+# suffixes. Usage: docker_lacking <suffix>...
+docker_lacking() {
+  local lacking="${OUTPUT_SUB_PATH}/lacking-bin"
+  mkdir -p "${lacking}"
+  cat > "${lacking}/docker" << EOF
+#!/usr/bin/env bash
+if [[ "\$1" == "image" && "\$2" == "inspect" ]]; then
+  for suffix in $*; do
+    if [[ "\${!#}" == *"\${suffix}" ]]; then
+      echo "\$*" >> "\${MOCK_DOCKER_CALLS}"
+      exit 1
+    fi
+  done
+fi
+exec "${MOCK_BIN_DIR}/docker" "\$@"
+EOF
+  chmod +x "${lacking}/docker"
+  export PATH="${lacking}:${PATH}"
+}
+
+@test "docker local build that is not a release tags this host's image as the plain name, and lists it as an image" {
+  export BUILD_MODE="local"
+  export IS_RELEASE="false"
+  export MOCK_DOCKER_IMAGE_INSPECT_EXISTS=true
+
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -eq 0 ]
+  assert_docker_called "^tag ghcr.io/test/my-repo:1.0.0-rcd-$(host_suffix) ghcr.io/test/my-repo:1.0.0-rcd$"
+  assert_output_contains "Docker cannot create local multi-arch manifests without also pushing!"
+  assert_output_contains "Tagged ghcr.io/test/my-repo:1.0.0-rcd-$(host_suffix) as ghcr.io/test/my-repo:1.0.0-rcd in its place: one platform only, for other local builds to use."
+
+  # An image like the per-arch ones, and no manifest list to make or push
+  grep -qx "ghcr.io/test/my-repo:1.0.0-rcd" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+  grep -qx "ghcr.io/test/my-repo:1.0.0-rcd-linux-amd64" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+  grep -qx "ghcr.io/test/my-repo:1.0.0-rcd-linux-arm64" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+  [ ! -s "${DOCKER_PUSH_MANIFEST_LIST_FILE}" ]
+  assert_docker_not_called "manifest create"
+}
+
+@test "docker local build with IS_RELEASE unset is not a release, and gets the stand-in" {
+  export BUILD_MODE="local"
+  unset IS_RELEASE
+  export MOCK_DOCKER_IMAGE_INSPECT_EXISTS=true
+
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -eq 0 ]
+  assert_docker_called "^tag ghcr.io/test/my-repo:1.0.0-rcd-$(host_suffix) ghcr.io/test/my-repo:1.0.0-rcd$"
+  grep -qx "ghcr.io/test/my-repo:1.0.0-rcd" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+}
+
+@test "docker local build without this host's image tags the other arch as the plain name" {
+  export BUILD_MODE="local"
+  export IS_RELEASE="false"
+  export MOCK_DOCKER_IMAGE_INSPECT_EXISTS=true
+  docker_lacking "$(host_suffix)"
+
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -eq 0 ]
+  assert_docker_called "^tag ghcr.io/test/my-repo:1.0.0-rcd-$(other_suffix) ghcr.io/test/my-repo:1.0.0-rcd$"
+  grep -qx "ghcr.io/test/my-repo:1.0.0-rcd" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+}
+
+@test "docker local build with neither per-arch image fails, and lists no plain name anywhere" {
+  export BUILD_MODE="local"
+  export IS_RELEASE="false"
+  # MOCK_DOCKER_IMAGE_INSPECT_EXISTS is false: nothing is in the local store
+
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -ne 0 ]
+  assert_output_contains "No per-platform image to tag as ghcr.io/test/my-repo:1.0.0-rcd: neither ghcr.io/test/my-repo:1.0.0-rcd-linux-amd64 nor ghcr.io/test/my-repo:1.0.0-rcd-linux-arm64 exists locally"
+  assert_docker_not_called "tag "
+  [ "$(grep -cx "ghcr.io/test/my-repo:1.0.0-rcd" "${DOCKER_PUSH_IMAGE_LIST_FILE}")" -eq 0 ]
+  [ ! -s "${DOCKER_PUSH_MANIFEST_LIST_FILE}" ]
+}
+
+@test "docker local build fails when the stand-in cannot be tagged, and lists no plain name" {
+  export BUILD_MODE="local"
+  export IS_RELEASE="false"
+  export MOCK_DOCKER_IMAGE_INSPECT_EXISTS=true
+  # The mock docker, but one that cannot tag
+  local refusing="${OUTPUT_SUB_PATH}/refusing-bin"
+  mkdir -p "${refusing}"
+  cat > "${refusing}/docker" << EOF
+#!/usr/bin/env bash
+if [[ "\$1" == "tag" ]]; then
+  echo "Error: mock tag failure" >&2
+  exit 1
+fi
+exec "${MOCK_BIN_DIR}/docker" "\$@"
+EOF
+  chmod +x "${refusing}/docker"
+  export PATH="${refusing}:${PATH}"
+
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -ne 0 ]
+  assert_output_contains "Failed to tag ghcr.io/test/my-repo:1.0.0-rcd-$(host_suffix) as ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$(grep -cx "ghcr.io/test/my-repo:1.0.0-rcd" "${DOCKER_PUSH_IMAGE_LIST_FILE}")" -eq 0 ]
+}
+
+@test "docker local release gets no stand-in: the plain name is listed for the push to make its manifest list" {
+  export BUILD_MODE="local"
+  export IS_RELEASE="true"
+  export MOCK_DOCKER_IMAGE_INSPECT_EXISTS=true
+
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -eq 0 ]
+  assert_docker_not_called "tag "
+  assert_output_contains "Only per-platform images are available."
+  [ "$(cat "${DOCKER_PUSH_MANIFEST_LIST_FILE}")" = "ghcr.io/test/my-repo:1.0.0-rcd" ]
+  [ "$(grep -cx "ghcr.io/test/my-repo:1.0.0-rcd" "${DOCKER_PUSH_IMAGE_LIST_FILE}")" -eq 0 ]
+}
+
+@test "docker on a build server gets no stand-in either, release or not" {
+  # BUILD_MODE is build_server and IS_RELEASE unset, from setup
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -eq 0 ]
+  assert_docker_not_called "tag "
+  [ "$(cat "${DOCKER_PUSH_MANIFEST_LIST_FILE}")" = "ghcr.io/test/my-repo:1.0.0-rcd" ]
+  [ "$(grep -cx "ghcr.io/test/my-repo:1.0.0-rcd" "${DOCKER_PUSH_IMAGE_LIST_FILE}")" -eq 0 ]
+}
+
+@test "podman local build makes the manifest list and tags no stand-in" {
+  export IMAGE_BUILD_COMMAND="podman"
+  export BUILD_MODE="local"
+  export IS_RELEASE="false"
+
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -eq 0 ]
+  assert_docker_called "manifest create ghcr.io/test/my-repo:1.0.0-rcd"
+  assert_docker_not_called "tag "
+  [ "$(cat "${DOCKER_PUSH_MANIFEST_LIST_FILE}")" = "ghcr.io/test/my-repo:1.0.0-rcd" ]
+  [ "$(grep -cx "ghcr.io/test/my-repo:1.0.0-rcd" "${DOCKER_PUSH_IMAGE_LIST_FILE}")" -eq 0 ]
 }

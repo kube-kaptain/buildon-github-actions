@@ -233,6 +233,8 @@ exit 0' > "$MOCK_BIN_DIR/docker"
   set_required_env
   export BUILD_MODE="local"
   export MOCK_DOCKER_MANIFEST_EXISTS="true"
+  # The per-arch images this build has just made are in the local store
+  export MOCK_DOCKER_IMAGE_INSPECT_EXISTS="true"
 
   run "$REPO_PROVIDERS_DIR/kubernetes-manifests-repo-provider-docker-package"
   [ "$status" -eq 0 ]

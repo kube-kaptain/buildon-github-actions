@@ -455,6 +455,28 @@ set_required_env() {
   assert_var_equals "DOCKER_TARGET_IMAGE_FULL_URI" "ghcr.io/test/my-repo:1.0.0"
 }
 
+@test "multi-platform: a local docker build that is not a release tags this host's image as the plain name" {
+  local host_suffix="linux-amd64"
+  case "$(uname -m)" in
+    aarch64|arm64) host_suffix="linux-arm64" ;;
+  esac
+  set_required_env
+  export BUILD_MODE="local"
+  export IS_RELEASE="false"
+  export MOCK_DOCKER_IMAGE_INSPECT_EXISTS=true
+  export DOCKER_PLATFORM="linux/amd64,linux/arm64"
+  export DOCKERFILE_SUB_PATH_LINUX_AMD64="$TEST_DIR"
+  export DOCKERFILE_SUB_PATH_LINUX_ARM64="$TEST_DIR"
+
+  run "$SCRIPTS_DIR/docker-build-dockerfile"
+  [ "$status" -eq 0 ]
+  assert_docker_called "^tag ghcr.io/test/my-repo:1.0.0-${host_suffix} ghcr.io/test/my-repo:1.0.0$"
+  grep -qx "ghcr.io/test/my-repo:1.0.0" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+  [ ! -s "${DOCKER_PUSH_MANIFEST_LIST_FILE}" ]
+  # What the build says it made is the plain name, which now exists here
+  assert_var_equals "DOCKER_TARGET_IMAGE_FULL_URI" "ghcr.io/test/my-repo:1.0.0"
+}
+
 @test "multi-platform rejects unsupported platform" {
   set_required_env
   export DOCKER_PLATFORM="linux/amd64,linux/s390x"

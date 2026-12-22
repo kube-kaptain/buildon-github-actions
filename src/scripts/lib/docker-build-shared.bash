@@ -7,7 +7,9 @@
 # Provides:
 #   confirm_target_image_doesnt_exist <uri>  - Check local storage and registry for existing image
 #   create_local_manifest_if_supported <uri> - Create local multi-arch manifest (podman only),
-#                                             and list it for docker-push-all
+#                                             and list it for docker-push-all. A local docker
+#                                             build that is not a release gets one per-arch
+#                                             image tagged as <uri> in its place
 #
 # shellcheck disable=SC2154 # Variables set by callers before sourcing
 
@@ -39,6 +41,13 @@ confirm_target_image_doesnt_exist() {
 # Either way the name then goes on DOCKER_PUSH_MANIFEST_LIST_FILE, the list
 # docker-push-all pushes manifest lists from: podman pushes the one made here,
 # docker makes it then. Not listed when this fails.
+#
+# A local docker build that is not a release will never push, so it would be
+# left with nothing at all under the name, and other local builds that use
+# what this one makes would not find it. It gets a stand-in: one of the
+# per-arch images tagged again as the name, this host's arch if it was built,
+# else amd64, else arm64. The name is then an image and goes on
+# DOCKER_PUSH_IMAGE_LIST_FILE with the others, where extra tags follow it.
 #
 # The manifest name must be unbound before create: podman refuses a name
 # bound to a manifest list OR a plain image ("already associated with
@@ -80,12 +89,39 @@ create_local_manifest_if_supported() {
       log_error "Failed to create local manifest for multi arch build, bailing."
       return 1
     fi
-  else
+  elif [[ "${BUILD_MODE}" == "build_server" || "${IS_RELEASE:-false}" == "true" ]]; then
     log ""
     log_warning "Docker cannot create local multi-arch manifests without also pushing!"
     log_warning "Only per-platform images are available. Switch to podman, for full builds."
     log_warning "Docker is dead. No --squash, no local multi arch builds, no reason to keep."
     # Listed for the push to make from the pushed per-arch images
     echo "${manifest_uri}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
+  else
+    local host_suffix=""
+    case "$(uname -m)" in
+      x86_64|amd64)  host_suffix="linux-amd64" ;;
+      aarch64|arm64) host_suffix="linux-arm64" ;;
+    esac
+    local suffix
+    local stand_in=""
+    for suffix in ${host_suffix} linux-amd64 linux-arm64; do
+      if ${IMAGE_BUILD_COMMAND} image inspect "${manifest_uri}-${suffix}" &>/dev/null; then
+        stand_in="${manifest_uri}-${suffix}"
+        break
+      fi
+    done
+    log ""
+    log_warning "Docker cannot create local multi-arch manifests without also pushing!"
+    if [[ -z "${stand_in}" ]]; then
+      log_error "No per-platform image to tag as ${manifest_uri}: neither ${manifest_uri}-linux-amd64 nor ${manifest_uri}-linux-arm64 exists locally"
+      return 1
+    fi
+    if ! ${IMAGE_BUILD_COMMAND} tag "${stand_in}" "${manifest_uri}"; then
+      log_error "Failed to tag ${stand_in} as ${manifest_uri}"
+      return 1
+    fi
+    log_warning "Tagged ${stand_in} as ${manifest_uri} in its place: one platform only, for other local builds to use."
+    log_warning "Docker is dead. No --squash, no local multi arch builds, no reason to keep."
+    echo "${manifest_uri}" >> "${DOCKER_PUSH_IMAGE_LIST_FILE}"
   fi
 }

@@ -330,6 +330,29 @@ mock_manifest_tags() {
   [[ "$output" == *"quay.io/myorg/test/my-repo:1.0.0"* ]] || return 1
 }
 
+@test "a local docker build's stand-in is tagged for each target as the image it is, with no manifest list to make" {
+  set_required_env
+  # As a local docker build that is not a release leaves the lists: the
+  # per-arch images and the plain name, all images, and no manifest list
+  mock_image_tags "1.0.0-linux-amd64" "1.0.0-linux-arm64" "1.0.0"
+  export DOCKER_PUSH_TARGETS='[
+    {"registry": "docker.io"},
+    {"registry": "quay.io", "namespace": "myorg"}
+  ]'
+
+  run "$SCRIPTS_DIR/docker-multi-tag"
+  [ "$status" -eq 0 ]
+  assert_docker_called "^tag ghcr.io/test/my-repo:1.0.0 docker.io/test/my-repo:1.0.0$"
+  assert_docker_called "^tag ghcr.io/test/my-repo:1.0.0 quay.io/myorg/test/my-repo:1.0.0$"
+  grep -qx "docker.io/test/my-repo:1.0.0" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+  grep -qx "quay.io/myorg/test/my-repo:1.0.0" "${DOCKER_PUSH_IMAGE_LIST_FILE}"
+  # 3 images x 2 targets
+  assert_var_equals "IMAGES_TAGGED" "6"
+  assert_var_equals "MANIFESTS_TAGGED" "0"
+  [ ! -s "${DOCKER_PUSH_MANIFEST_LIST_FILE}" ]
+  [[ "$output" != *"Creating manifest"* ]] || return 1
+}
+
 @test "does not write manifest-uris when no manifests seeded" {
   set_required_env
   mock_image_tags "1.0.0"
