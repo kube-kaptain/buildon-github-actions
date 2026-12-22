@@ -174,7 +174,6 @@ main() {
         target_manifest_uri=$(build_target_uri "${name_tag}" "${registries[${i}]}" "${namespaces[${i}]}")
         log "Creating manifest: ${source_manifest_uri} -> ${target_manifest_uri}"
         create_local_manifest_if_supported "${target_manifest_uri}"
-        echo "${target_manifest_uri}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
         manifests_count=$((manifests_count + 1))
       done
     done

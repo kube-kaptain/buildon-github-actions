@@ -5,8 +5,9 @@
 # docker-build-shared - Shared functions for docker build scripts
 #
 # Provides:
-#   confirm_target_image_doesnt_exist <uri> - Check local storage and registry for existing image
-#   create_local_manifest_if_supported - Create local multi-arch manifest (podman only)
+#   confirm_target_image_doesnt_exist <uri>  - Check local storage and registry for existing image
+#   create_local_manifest_if_supported <uri> - Create local multi-arch manifest (podman only),
+#                                             and list it for docker-push-all
 #
 # shellcheck disable=SC2154 # Variables set by callers before sourcing
 
@@ -32,8 +33,12 @@ confirm_target_image_doesnt_exist() {
 }
 
 # Create a local multi-arch manifest list after a multi-platform build.
-# Only podman supports this — docker requires images to be pushed first,
-# so docker users get a warning and manifests are created during push instead.
+# Only podman supports this: docker requires images to be pushed first, so
+# docker users get a warning and manifests are created during push instead.
+#
+# Either way the name then goes on DOCKER_PUSH_MANIFEST_LIST_FILE, the list
+# docker-push-all pushes manifest lists from: podman pushes the one made here,
+# docker makes it then. Not listed when this fails.
 #
 # The manifest name must be unbound before create: podman refuses a name
 # bound to a manifest list OR a plain image ("already associated with
@@ -70,6 +75,7 @@ create_local_manifest_if_supported() {
         "containers-storage:${manifest_uri}-linux-amd64" \
         "containers-storage:${manifest_uri}-linux-arm64"; then
       log "Local multi-arch manifest created."
+      echo "${manifest_uri}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
     else
       log_error "Failed to create local manifest for multi arch build, bailing."
       return 1
@@ -79,5 +85,7 @@ create_local_manifest_if_supported() {
     log_warning "Docker cannot create local multi-arch manifests without also pushing!"
     log_warning "Only per-platform images are available. Switch to podman, for full builds."
     log_warning "Docker is dead. No --squash, no local multi arch builds, no reason to keep."
+    # Listed for the push to make from the pushed per-arch images
+    echo "${manifest_uri}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
   fi
 }

@@ -185,6 +185,19 @@ provenance_listing() {
   grep -qx 'ENV ENVIRONMENT_TYPE=meta-env' kaptain-out/run-package/deploy-image-context/Dockerfile
 }
 
+@test "run-package: a multi-platform deploy image is built per platform, and its plain name listed for a manifest list" {
+  export DOCKER_PLATFORM="linux/amd64,linux/arm64"
+  local deploy_image="registry.example.com/team/run-env-test:1.0.0"
+
+  run "$SCRIPT"
+  [[ "${status}" -eq 0 ]] || { echo "${output}"; return 1; }
+  grep -qx -- "${deploy_image}-linux-amd64" "${DOCKER_PUSH_IMAGE_LIST_FILE}" || return 1
+  grep -qx -- "${deploy_image}-linux-arm64" "${DOCKER_PUSH_IMAGE_LIST_FILE}" || return 1
+  # The plain name is pushed as a manifest list, never as an image
+  grep -qx -- "${deploy_image}" "${DOCKER_PUSH_MANIFEST_LIST_FILE}" || return 1
+  [[ "$(grep -cx -- "${deploy_image}" "${DOCKER_PUSH_IMAGE_LIST_FILE}")" -eq 0 ]] || return 1
+}
+
 @test "run-package: a missing consumption report fails" {
   rm "kaptain-out/run-consumption-report/${PROJECT_NAME}-${VERSION}-consumption-report.yaml"
   run "$SCRIPT"

@@ -134,10 +134,7 @@ for platform in "${PLATFORMS[@]}"; do
   log "Registered: ${arch_uri}"
 done
 
-# Register base URI for manifest list creation
-echo "${base_image_uri}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
-log "Registered manifest: ${base_image_uri}"
-
 create_local_manifest_if_supported "${base_image_uri}"
+log "Registered manifest: ${base_image_uri}"
 
 log "Docker package multi-arch complete"

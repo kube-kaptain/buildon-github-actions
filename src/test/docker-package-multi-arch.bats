@@ -241,4 +241,15 @@ teardown() {
   run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
   [ "$status" -ne 0 ]
   assert_output_contains "bound to a local image"
+  # A manifest list that was not made is not listed for pushing
+  [ ! -s "${DOCKER_PUSH_MANIFEST_LIST_FILE}" ]
+}
+
+@test "podman build lists the plain name once its manifest list is made" {
+  export IMAGE_BUILD_COMMAND="podman"
+
+  run "$UTIL_DIR/docker-package-multi-arch" "$CONTENT_DIR" "ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$status" -eq 0 ]
+  assert_docker_called "manifest create ghcr.io/test/my-repo:1.0.0-rcd"
+  [ "$(cat "${DOCKER_PUSH_MANIFEST_LIST_FILE}")" = "ghcr.io/test/my-repo:1.0.0-rcd" ]
 }

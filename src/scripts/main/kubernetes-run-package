@@ -323,7 +323,6 @@ step_deploy_image() {
       echo "${arch_uri}" >> "${DOCKER_PUSH_IMAGE_LIST_FILE}"
       log "  Built and queued for push: ${arch_uri}"
     done
-    echo "${DEPLOY_IMAGE_URI}" >> "${DOCKER_PUSH_MANIFEST_LIST_FILE}"
     create_local_manifest_if_supported "${DEPLOY_IMAGE_URI}"
   else
     "${IMAGE_BUILD_COMMAND}" build --platform "${DOCKER_PLATFORM}" -t "${DEPLOY_IMAGE_URI}" "${DEPLOY_CONTEXT_DIR}"
