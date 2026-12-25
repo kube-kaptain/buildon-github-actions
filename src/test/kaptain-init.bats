@@ -965,6 +965,7 @@ EOF
 
   cat > "${REPO_DIR}/KaptainPM.yaml" << 'EOF'
 apiVersion: kaptain.org/1.2
+kind: kubernetes-app-docker-dockerfile
 spec:
   layers:
     - java-web-service:2.1
@@ -976,7 +977,6 @@ EOF
   run "$SCRIPT"
   [[ "$status" -eq 0 ]] || return 1
 
-  # Layerset's kind
   run yq eval '.kind' "${REPO_DIR}/kaptainpm/final/KaptainPM.yaml"
   [[ "$output" == "kubernetes-app-docker-dockerfile" ]] || return 1
 
@@ -989,6 +989,87 @@ EOF
   # Project root value
   run yq eval '.spec.main.generators.workload.replicas' "${REPO_DIR}/kaptainpm/final/KaptainPM.yaml"
   [[ "$output" == "2" ]] || return 1
+}
+
+# =============================================================================
+# Kind: a layer's or layerset's is checked against the project's, never merged
+# =============================================================================
+
+# A config layer and a layerset over it, each declaring the given kind
+# Usage: layers_of_kind <layer kind> <layerset kind>
+layers_of_kind() {
+  create_mock_layer "ghcr.io/kube-kaptain/quality/quality-strict" << EOF
+apiVersion: kaptain.org/1.2
+kind: ${1}
+spec:
+  main:
+    quality:
+      branches:
+        blockSlashes: true
+EOF
+  create_mock_layer "ghcr.io/kube-kaptain/java/java-web-service" << EOF
+apiVersion: kaptain.org/1.2
+kind: ${2}
+spec:
+  layers:
+    - quality-strict:1.0
+EOF
+}
+
+# Usage: project_of_kind [<kind line>]
+project_of_kind() {
+  cat > "${REPO_DIR}/KaptainPM.yaml" << EOF
+apiVersion: kaptain.org/1.2
+${1:-}
+spec:
+  layers:
+    - java-web-service:2.1
+EOF
+}
+
+@test "kind: a layer's and a layerset's kind are not merged, and the final kind is the project's own" {
+  layers_of_kind kubernetes-app-docker-dockerfile kubernetes-app-docker-dockerfile
+  project_of_kind "kind: kubernetes-app-docker-dockerfile"
+
+  run "$SCRIPT"
+  [[ "$status" -eq 0 ]] || return 1
+  [[ "$(yq eval '.kind' "${REPO_DIR}/kaptainpm/final/KaptainPM.yaml")" == "kubernetes-app-docker-dockerfile" ]] || return 1
+
+  # What was merged from the layers holds no kind, and no step merges one
+  local interp_dir="${REPO_DIR}/kaptainpm/interpolation"
+  [[ "$(yq eval 'has("kind")' "${interp_dir}"/*-merged-layers.yaml)" == "false" ]] || return 1
+  [[ "$(yq eval 'has("kind")' "${interp_dir}"/*-layer-*quality-strict*.yaml)" == "false" ]] || return 1
+  [[ "$(find "${interp_dir}" -name '*layerset-kind*' | grep -c .)" -eq 0 ]] || return 1
+  # The layer's settings still are
+  [[ "$(yq eval '.spec.main.quality.branches.blockSlashes' "${interp_dir}"/*-merged-layers.yaml)" == "true" ]] || return 1
+}
+
+@test "kind: a project with layers and no kind fails, whatever its layers declare" {
+  layers_of_kind kubernetes-app-docker-dockerfile kubernetes-app-docker-dockerfile
+  project_of_kind
+
+  run "$SCRIPT"
+  [[ "$status" -ne 0 ]] || return 1
+  assert_output_contains "KaptainPM.yaml does not declare a kind: must match a reference script name"
+}
+
+@test "kind: a layerset of another kind than the project's is a conflict" {
+  layers_of_kind kubernetes-app-docker-retag kubernetes-app-docker-retag
+  project_of_kind "kind: kubernetes-app-docker-dockerfile"
+
+  run "$SCRIPT"
+  [[ "$status" -ne 0 ]] || return 1
+  assert_output_contains "Kind conflict: layers resolved 'kubernetes-app-docker-retag', but project root declares 'kubernetes-app-docker-dockerfile'"
+}
+
+@test "kind: a layer of another kind than its layerset's is a conflict" {
+  layers_of_kind kubernetes-app-docker-retag kubernetes-app-docker-dockerfile
+  project_of_kind "kind: kubernetes-app-docker-dockerfile"
+
+  run "$SCRIPT"
+  [[ "$status" -ne 0 ]] || return 1
+  assert_output_contains "Kind conflict: previously resolved 'kubernetes-app-docker-dockerfile', but"
+  assert_output_contains "declares 'kubernetes-app-docker-retag'"
 }
 
 # =============================================================================

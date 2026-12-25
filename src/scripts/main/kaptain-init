@@ -375,12 +375,6 @@ resolve_layer() {
         exit 1
       fi
       echo "${layerset_kind}" > "${KIND_FILE}"
-      # Create a minimal file with just kind for merging
-      local kind_file="${layer_dir}/kind-only.yaml"
-      yq eval '{"apiVersion": .apiVersion, "kind": .kind}' "${layer_file}" > "${kind_file}"
-      layer_record_step "${step}" "layerset-kind-$(basename "${fs_identity}")" "${kind_file}" "${INTERPOLATION_DIR}"
-      step=$((step + 1))
-      echo "${kind_file}" >> "${MERGE_STACK_FILE}"
     fi
 
     # Recursively resolve sub-layers in order
@@ -486,9 +480,10 @@ resolve_layer() {
       done
     fi
 
-    # Strip layer-payload before merging
+    # Strip layer-payload and kind before merging
     local stripped_file="${layer_dir}/stripped.yaml"
     layer_strip_payload "${layer_file}" "${stripped_file}"
+    yq eval -i -P 'del(.kind)' "${stripped_file}"
 
     # Sanitise reference for filename (replace / and : with -)
     local safe_name="${fs_identity//\//-}"
@@ -540,15 +535,16 @@ layer_record_step "${step}" "merged-layers" "${merged}" "${INTERPOLATION_DIR}"
 step=$((step + 1))
 
 # --- Check project root kind ---
+# The final kind is the project's own: no layer supplies one
 local_kind=$(yq eval '.kind // ""' "${PM_FILE}")
 if [[ -z "${local_kind}" ]]; then
-  log_warning "Project root KaptainPM.yaml does not declare a kind"
-else
-  resolved_kind=$(cat "${KIND_FILE}")
-  if [[ -n "${resolved_kind}" && "${resolved_kind}" != "${local_kind}" ]]; then
-    log_error "Kind conflict: layers resolved '${resolved_kind}', but project root declares '${local_kind}'"
-    exit 1
-  fi
+  log_error "KaptainPM.yaml does not declare a kind: must match a reference script name"
+  exit 1
+fi
+resolved_kind=$(cat "${KIND_FILE}")
+if [[ -n "${resolved_kind}" && "${resolved_kind}" != "${local_kind}" ]]; then
+  log_error "Kind conflict: layers resolved '${resolved_kind}', but project root declares '${local_kind}'"
+  exit 1
 fi
 
 # --- Apply project root on top (always wins) ---
