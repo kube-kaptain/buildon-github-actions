@@ -69,22 +69,82 @@ runs:
         start_check() {
           local name="${CHECK_NAME:?CHECK_NAME is required for start}"
           local summary="${CHECK_SUMMARY:-}"
-
+          local started_at
+          started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          # Ours alone: tells a check run this step created from any other of
+          # the same name on the commit.
+          local external_id="${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$$-${RANDOM}"
+          local error_file
+          error_file=$(mktemp)
+          local attempt
           local response
-          response=$(gh api \
-            --method POST \
-            -H "Accept: application/vnd.github+json" \
-            "/repos/${GITHUB_REPOSITORY}/check-runs" \
-            -f "name=${name}" \
-            -f "head_sha=${CHECK_HEAD_SHA}" \
-            -f "status=in_progress" \
-            -f "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)")
-
           local check_run_id
-          check_run_id=$(echo "$response" | jq -r '.id')
+          local error=""
 
-          output_var "check-run-id" "$check_run_id"
-          echo "Started check run: $name (ID: $check_run_id)" >&2
+          # A start that fails is retried after a growing pause (1s, 2s, 3s,
+          # 4s), unless GitHub refused it in a way sending it again cannot
+          # change. A request can also get through with only its answer lost,
+          # and sending that one again would leave a second check in progress
+          # for good. So each retry first looks for the check run by its
+          # external id and takes it over if it is there, and does not create
+          # another while it cannot look.
+          for attempt in 1 2 3 4 5; do
+            if [[ "${attempt}" -gt 1 ]]; then
+              echo "${error}" >&2
+              echo "Could not start check run: $name (attempt $((attempt - 1)) of 5), retrying in $((attempt - 1))s" >&2
+              sleep "$((attempt - 1))"
+              if ! response=$(gh api \
+                  --method GET \
+                  -H "Accept: application/vnd.github+json" \
+                  "/repos/${GITHUB_REPOSITORY}/commits/${CHECK_HEAD_SHA}/check-runs" \
+                  -f "check_name=${name}" \
+                  -f "filter=all" \
+                  -f "per_page=100" \
+                  2> "${error_file}"); then
+                error=$(cat "${error_file}")
+                continue
+              fi
+              check_run_id=$(jq -r --arg id "${external_id}" \
+                '[.check_runs[] | select(.external_id == $id)][0].id // empty' <<< "${response}")
+              if [[ -n "${check_run_id}" ]]; then
+                rm -f "${error_file}"
+                output_var "check-run-id" "$check_run_id"
+                echo "Started check run: $name (ID: $check_run_id), found after its answer was lost" >&2
+                return 0
+              fi
+            fi
+
+            if response=$(gh api \
+                --method POST \
+                -H "Accept: application/vnd.github+json" \
+                "/repos/${GITHUB_REPOSITORY}/check-runs" \
+                -f "name=${name}" \
+                -f "head_sha=${CHECK_HEAD_SHA}" \
+                -f "status=in_progress" \
+                -f "started_at=${started_at}" \
+                -f "external_id=${external_id}" \
+                2> "${error_file}"); then
+              check_run_id=$(jq -r '.id // empty' <<< "${response}")
+              if [[ -n "${check_run_id}" ]]; then
+                rm -f "${error_file}"
+                output_var "check-run-id" "$check_run_id"
+                echo "Started check run: $name (ID: $check_run_id)" >&2
+                return 0
+              fi
+              error="GitHub's answer held no check run id"
+            else
+              error=$(cat "${error_file}")
+            fi
+            # A 4xx other than a rate limit is GitHub's answer, and final
+            if [[ "${error}" == *"HTTP 4"* && "${error}" != *"HTTP 429"* && "${error}" != *"rate limit"* ]]; then
+              break
+            fi
+          done
+
+          rm -f "${error_file}"
+          echo "${error}" >&2
+          echo "Could not start check run: $name" >&2
+          exit 1
         }
 
         complete_check() {
