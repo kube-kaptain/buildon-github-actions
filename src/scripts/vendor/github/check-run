@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2025-2026 Kaptain contributors (Fred Cooke)
+#
+# check-run - Report one build stage to GitHub as a check run
+#
+# A stage has a start step before it and an end step after it, and each runs
+# this script. The stage never waits for GitHub to answer the start:
+#
+#   start  makes a directory for the stage's check run, puts its path out as
+#          check-run-id, and returns. The start itself is sent from the
+#          background, and only once a short grace has passed.
+#   pass, fail, skip
+#          An end step that arrives inside the grace cancels the start and
+#          creates the check run already completed, in one call. One that
+#          arrives later waits for the start's answer and completes the
+#          check run it started.
+#
+# The start and the end step agree on who creates the check run by making the
+# directory "claimed": only one of them can.
+#
+# The stage's directory, under ${RUNNER_TEMP}/kaptain-check-runs and named
+# for when the stage started:
+#
+#   name        the check run's name
+#   started-at  the start time sent to GitHub
+#   claimed/    whoever made this creates the check run
+#   id          the check run's id, once GitHub has answered the start
+#   log         what the start said: its retries and its failure
+#   status      "started" or "failed", written last
+#
+# Inputs:
+#   ACTION             start, pass, fail or skip
+#   CHECK_NAME         The check run's name (start)
+#   CHECK_RUN_ID       What start put out as check-run-id (pass, fail, skip)
+#   CHECK_HEAD_SHA     The commit the check run belongs to
+#   GITHUB_REPOSITORY  The repository, as owner/name
+#   GH_TOKEN           Read by gh
+#   RUNNER_TEMP        Where the check run directories go
+#
+# Outputs:
+#   check-run-id  From start, the stage's check run directory. From pass,
+#                 fail and skip, the id of the check run.
+#
+set -euo pipefail
+
+ACTION="${ACTION:?ACTION is required}"
+CHECK_HEAD_SHA="${CHECK_HEAD_SHA:?CHECK_HEAD_SHA is required}"
+GITHUB_REPOSITORY="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+
+output_var() {
+  local name="$1"
+  local value="$2"
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    echo "${name}=${value}" >> "${GITHUB_OUTPUT}"
+  fi
+  echo "${name}=${value}"
+}
+
+# Creates a check run and prints its id: completed when given a conclusion,
+# in progress otherwise.
+#
+# A create that fails is retried after a growing pause (1s, 2s, 3s, 4s),
+# unless GitHub refused it in a way sending it again cannot change. A request
+# can also get through with only its answer lost, and sending that one again
+# would make a second check run of the same name. So each retry first looks
+# for the check run by its external id and takes it over if it is there, and
+# does not create another while it cannot look.
+create_check_run() {
+  local name="$1"
+  local started_at="$2"
+  local conclusion="${3:-}"
+  # Ours alone: tells the check run this call created from any other of the
+  # same name on the commit.
+  local external_id="${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-0}-$$-${RANDOM}"
+  local error_file
+  error_file=$(mktemp)
+  local fields
+  fields=(-f "name=${name}" -f "head_sha=${CHECK_HEAD_SHA}" -f "started_at=${started_at}" -f "external_id=${external_id}")
+  if [[ -n "${conclusion}" ]]; then
+    fields+=(-f "status=completed" -f "conclusion=${conclusion}" -f "completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+  else
+    fields+=(-f "status=in_progress")
+  fi
+  local attempt
+  local response
+  local check_run_id
+  local error=""
+
+  for attempt in 1 2 3 4 5; do
+    if [[ "${attempt}" -gt 1 ]]; then
+      echo "${error}" >&2
+      echo "Could not start check run: ${name} (attempt $((attempt - 1)) of 5), retrying in $((attempt - 1))s" >&2
+      sleep "$((attempt - 1))"
+      if ! response=$(gh api \
+          --method GET \
+          -H "Accept: application/vnd.github+json" \
+          "/repos/${GITHUB_REPOSITORY}/commits/${CHECK_HEAD_SHA}/check-runs" \
+          -f "check_name=${name}" \
+          -f "filter=all" \
+          -f "per_page=100" \
+          2> "${error_file}"); then
+        error=$(cat "${error_file}")
+        continue
+      fi
+      check_run_id=$(jq -r --arg id "${external_id}" \
+        '[.check_runs[] | select(.external_id == $id)][0].id // empty' <<< "${response}")
+      if [[ -n "${check_run_id}" ]]; then
+        rm -f "${error_file}"
+        echo "Check run ${name} (ID: ${check_run_id}) found after its answer was lost" >&2
+        echo "${check_run_id}"
+        return 0
+      fi
+    fi
+
+    if response=$(gh api \
+        --method POST \
+        -H "Accept: application/vnd.github+json" \
+        "/repos/${GITHUB_REPOSITORY}/check-runs" \
+        "${fields[@]}" \
+        2> "${error_file}"); then
+      check_run_id=$(jq -r '.id // empty' <<< "${response}")
+      if [[ -n "${check_run_id}" ]]; then
+        rm -f "${error_file}"
+        echo "${check_run_id}"
+        return 0
+      fi
+      error="GitHub's answer held no check run id"
+    else
+      error=$(cat "${error_file}")
+    fi
+    # A 4xx other than a rate limit is GitHub's answer, and final
+    if [[ "${error}" == *"HTTP 4"* && "${error}" != *"HTTP 429"* && "${error}" != *"rate limit"* ]]; then
+      break
+    fi
+  done
+
+  rm -f "${error_file}"
+  echo "${error}" >&2
+  echo "Could not start check run: ${name}" >&2
+  return 1
+}
+
+start_check() {
+  local name="${CHECK_NAME:?CHECK_NAME is required for start}"
+  local runs_dir="${RUNNER_TEMP:?RUNNER_TEMP is required}/kaptain-check-runs"
+  local grace="${CHECK_START_GRACE_SECONDS:-0.3}"
+  local stamp
+  local dir
+
+  stamp=$(date -u +%Y%m%dT%H%M%S.%3NZ)
+  # Whole seconds where date has no %N
+  if [[ ! "${stamp}" =~ \.[0-9]{3}Z$ ]]; then
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  fi
+  dir="${runs_dir}/${stamp}-$$"
+  mkdir -p "${runs_dir}"
+  mkdir "${dir}"
+  printf '%s\n' "${name}" > "${dir}/name"
+  date -u +%Y-%m-%dT%H:%M:%SZ > "${dir}/started-at"
+
+  # Given output of its own, or the step would wait for it
+  (
+    sleep "${grace}"
+    if mkdir "${dir}/claimed" 2> /dev/null; then
+      if create_check_run "${name}" "$(cat "${dir}/started-at")" > "${dir}/id" 2> "${dir}/log"; then
+        echo "started" > "${dir}/status.part"
+      else
+        echo "failed" > "${dir}/status.part"
+      fi
+      mv "${dir}/status.part" "${dir}/status"
+    fi
+  ) > /dev/null 2>&1 < /dev/null &
+
+  output_var "check-run-id" "${dir}"
+  echo "Check run start held back for ${grace}s: ${name}" >&2
+}
+
+complete_check() {
+  local conclusion="$1"
+  local dir="${CHECK_RUN_ID:?CHECK_RUN_ID is required for ${conclusion}}"
+  local wait_seconds="${CHECK_START_WAIT_SECONDS:-30}"
+  local waits=0
+  local name
+  local check_run_id
+  local completed_at
+  local attempt
+  local error
+
+  if [[ ! -f "${dir}/name" ]]; then
+    echo "No check run directory at '${dir}'" >&2
+    exit 1
+  fi
+  name=$(cat "${dir}/name")
+
+  if mkdir "${dir}/claimed" 2> /dev/null; then
+    # The stage finished inside the grace: its start was never sent
+    if ! check_run_id=$(create_check_run "${name}" "$(cat "${dir}/started-at")" "${conclusion}"); then
+      exit 1
+    fi
+    output_var "check-run-id" "${check_run_id}"
+    echo "Created check run: ${name} (ID: ${check_run_id}), completed with conclusion: ${conclusion}" >&2
+    return 0
+  fi
+
+  while [[ ! -f "${dir}/status" && "${waits}" -lt "$((wait_seconds * 20))" ]]; do
+    sleep 0.05
+    waits=$((waits + 1))
+  done
+  if [[ -s "${dir}/log" ]]; then
+    cat "${dir}/log" >&2
+  fi
+  if [[ ! -f "${dir}/status" ]]; then
+    echo "Check run start not answered in ${wait_seconds}s: ${name}" >&2
+    exit 1
+  fi
+  if [[ "$(cat "${dir}/status")" != "started" ]]; then
+    echo "No check run to complete with conclusion: ${conclusion}" >&2
+    exit 1
+  fi
+  check_run_id=$(cat "${dir}/id")
+  echo "Started check run: ${name} (ID: ${check_run_id})" >&2
+  completed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+  # GitHub can answer 404 for a check run it created a moment ago. A stage
+  # that ends as its start is answered sends this update inside that window,
+  # and a lost update leaves the check in progress for good. So a 404 is
+  # retried after a growing pause (1s, 2s, 3s, 4s); any other failure fails
+  # at once.
+  for attempt in 1 2 3 4 5; do
+    if error=$(gh api \
+        --method PATCH \
+        -H "Accept: application/vnd.github+json" \
+        "/repos/${GITHUB_REPOSITORY}/check-runs/${check_run_id}" \
+        -f "status=completed" \
+        -f "conclusion=${conclusion}" \
+        -f "completed_at=${completed_at}" \
+        2>&1 > /dev/null); then
+      output_var "check-run-id" "${check_run_id}"
+      echo "Completed check run (ID: ${check_run_id}) with conclusion: ${conclusion}" >&2
+      return 0
+    fi
+    if [[ "${error}" != *"HTTP 404"* || "${attempt}" -eq 5 ]]; then
+      break
+    fi
+    echo "Check run ${check_run_id} not found yet (attempt ${attempt} of 5), retrying in ${attempt}s" >&2
+    sleep "${attempt}"
+  done
+
+  echo "${error}" >&2
+  echo "Could not complete check run (ID: ${check_run_id}) with conclusion: ${conclusion}" >&2
+  exit 1
+}
+
+case "${ACTION}" in
+  start)
+    start_check
+    ;;
+  pass)
+    complete_check "success"
+    ;;
+  fail)
+    complete_check "failure"
+    ;;
+  skip)
+    complete_check "skipped"
+    ;;
+  *)
+    echo "Unknown action: ${ACTION} (expected: start, pass, fail, skip)" >&2
+    exit 1
+    ;;
+esac

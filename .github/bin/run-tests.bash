@@ -234,6 +234,7 @@ run_shellcheck() {
     "${PROJECT_ROOT}/src/scripts/main/*"
     "${PROJECT_ROOT}/src/scripts/generators/*"
     "${PROJECT_ROOT}/src/scripts/plugins/*/*"
+    "${PROJECT_ROOT}/src/scripts/vendor/*/*"
     "${PROJECT_ROOT}/src/scripts/lib/*"
     "${PROJECT_ROOT}/src/scripts/util/*"
     "${PROJECT_ROOT}/src/scripts/defaults/*"
